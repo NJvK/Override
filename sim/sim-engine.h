@@ -35,6 +35,8 @@ namespace rwsim {
     bool realistic = true;      // Wheel slip, IMU error, sensor noise and delay
     unsigned seed = 1;
     double time_limit_s = 15;
+    bool start_given = false;   // --start was on the command line (wins over autonStart)
+    bool time_given = false;    // --time was on the command line (wins over autonStart)
   };
 
   // Where to read what RW thinks (pointers to RW's own globals)

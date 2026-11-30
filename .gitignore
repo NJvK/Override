@@ -1,0 +1,14 @@
+# PROS build output: made fresh on each computer (Windows paths in these break the build on a Mac)
+bin/
+.d/
+compile_commands.json
+temp.log
+temp.errors
+*.ini
+
+# Simulator build output and replays
+sim/build/
+sim/out/
+
+# macOS
+.DS_Store

@@ -185,8 +185,8 @@ constexpr int FP_TOGGLE_DOWN_MAX_MS = 400;
 // Alliance: pin 1 is the preload, flipped on with the lift DOWN (no height used). Pins 2-3 = the two field pins.
 constexpr double FP_ALLIANCE_HEIGHTS[] = {
     0.0,      // pin 1: preload (lift down, flipper puts it on)
-    240.0,    // pin 2: middle field pin   (= ALLIANCE_HEIGHTS[1] in main.cpp)
-    315.0,    // pin 3: corner field pin   (= ALLIANCE_HEIGHTS[2] in main.cpp)
+    110.7,    // pin 2: middle field pin   (= ALLIANCE_HEIGHTS[1] in main.cpp, measured 2026-11-28; was 240)
+    191.9,    // pin 3: corner field pin   (= ALLIANCE_HEIGHTS[2] in main.cpp, measured 2026-11-28; was 315)
 };
 // Neutral: the wall cup (with the intake pin flipped into it) goes on as the 2nd thing.
 constexpr double FP_NEUTRAL_HEIGHTS[] = {

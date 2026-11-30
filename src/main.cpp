@@ -1,6 +1,7 @@
 #include "robot.hpp"
-#include "auton-select.hpp"   // the auton selector on the controller
 #include "pad.hpp"            // the controller screen (one task writes it: src/pad.cpp)
+
+#include <atomic>
 
 // Controller
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
@@ -16,8 +17,8 @@ pros::MotorGroup& rightMotors = right_chassis;
 // RW-Template runs the drivetrain now. Everything that was in the LemLib tuning block lives in
 // src/rw-config.cpp: tracking wheel ports / sizes / offsets, track width, drive and turn PID, IMU scale,
 // and the new Monte Carlo localization (MCL) + distance sensor settings.
-// TUNING_TEST is gone: the tuning tools (src/tuning.cpp, src/ai-vision-tuning.cpp) are picked on the controller
-// like the autons (LEFT / RIGHT, src/auton-select.cpp).
+// TUNING_TEST is gone: the tuning tools (src/tuning.cpp, src/ai-vision-tuning.cpp) are picked like the autons,
+// by uncommenting one line in runAutonomous() (src/rw-user.cpp).
 // =====================================================================
 
 // IMU: the same sensor RW uses (inertial_sensor, port set in src/rw-config.cpp).
@@ -35,7 +36,7 @@ constexpr float DRIVE_CURVE_GAIN = 1.019;
 
 // ---------------- Controller readout ----------------
 // The old brain screen readouts are on the CONTROLLER screen, lines 2 and 3, during driver control
-// (line 1 keeps what the auton / selector left there; in auton the routes and tuning tools use all three).
+// (line 1 keeps what the auton left there; in auton the routes and tuning tools use all three).
 //   0 = lift:         "L<lift> H<hold> C<claw rpm>"
 //   2 = counters:      "Pin <pin lifts> Zero <zeroes>" / "Roll <IMU roll>"
 //   3 = distance sensors, inches (-- = sees nothing): "F<front> R<right>" / "B<back> L<left>"
@@ -84,16 +85,28 @@ constexpr int CLAW_HOLD_VOLTAGE = 2000;
 // NOTE: every height should be above DR4B_BOTTOM_DEADZONE (the PID is off
 // below it). Values at or under it get bumped up to DR4B_BOTTOM_DEADZONE + 1.
 
-// --- Alliance goal heights (degrees), one per stack position 1-5 (getStackHeight() in the autons) ---
+// --- Alliance goal heights (degrees), one per stack position (getStackHeight() in the autons) ---
+// Position = which thing on the goal it is: 1 = the 1st thing on an empty goal, 2 = the 1st one on top of the preload...
 constexpr int NUM_STACK_HEIGHTS = 5;
-// Measured on the rebuilt robot. The sensor read backwards (and past 360 for the top two): 200, 120, 45, 325, 198 read
-// off the sensor = 360 - reading (+ 360 once it wrapped) = the heights below.
+// Measured 2026-11-28 with the "Lift Readout" tool, lift moved by hand to each spot, preload on the goal.
+// (Before: 160 / 240 / 315 / 395 / 522 for positions 1-5, converted from a backwards-reading sensor.)
 constexpr double ALLIANCE_HEIGHTS[NUM_STACK_HEIGHTS] = {
-    160.0,    // pin/cup 1   (read 200)
-    240.0,    // pin/cup 2   (read 120)
-    315.0,    // pin/cup 3   (read 45)
-    395.0,    // pin/cup 4   (read 325: wrapped, 35 + 360)
-    522.0     // pin/cup 5   (read 198: wrapped, 162 + 360)
+    64.2,     // 1: first thing on an empty goal (Skills: the first cup on goal B). Measured 2026-11-28.
+              //    (The preload doesn't use this: the autons flip it on with the lift down.)
+    110.7,    // 2: first pin on top of the preload
+    191.9,    // 3
+    279.8,    // 4
+    362.1     // 5 (the most the autons stack)
+};
+// Extra degrees the lift is TOLD to go past each height above, because it stops short of what it's told (2026-11-28
+// Lift Test, gravity feedforward on: 18-26 short). The autons still treat the height above as where the lift has to
+// be (ready / waiting / the speed cap), only the lift PID's target gets this added (getStackAimExtra(), liftTo()).
+constexpr double ALLIANCE_LIFT_EXTRA[NUM_STACK_HEIGHTS] = {
+    20.0,     // 1
+    50.0,     // 2 (was 20: +30 on the field, 2026-11-28)
+    70.0,     // 3 (was 50: +20 on the field, 2026-11-28)
+    100.0,    // 4 (was 50: +20, then +30 on the field, 2026-11-28)
+    160.0     // 5 (was 50: +20, +40, +20, then +30 on the field, 2026-11-28)
 };
 // --- Lift motion (how the PID travels to a height) ---
 // Voltage cap (mV, 12000 = full power) while the lift is travelling to a new height.
@@ -138,6 +151,33 @@ constexpr double DR4B_LOW_KD_SCALE = 1.0;   // 1.0 = no change (this was 1.6 and
 constexpr double DR4B_KI = 0.0;
 constexpr double DR4B_I_ZONE = 5.0;     // degrees: integral only builds this close to the target
 constexpr double DR4B_I_MAX = 3000.0;   // mV: most voltage the integral can add
+
+// Gravity feedforward: the voltage the lift needs just to hold itself up at each height, added on top of the PID.
+// Without it the PID (SMOOTH_KP 70 mV per degree) only pushes as hard as the lift is short of its target, so in
+// auton the lift stopped where that push matched its weight: 2026-11-28 Lift Test, targets 160 / 240 / 315 / 395 /
+// 522 stopped at 131 / 207 / 269 / 336 / 431 (82-86%). The table is those stops: KP * (how far short - deadband).
+// Driver control never noticed (the buttons drive at full power, then the motor hold locks it where it is).
+// Above the last point it carries on at the last slope. Off in the simulator: its lift has no weight.
+// To refine: run Lift Test. "NO hi<h>" still short = add KP * (target - h) at h. Overshoots = take some off.
+// If the rubber bands change, measure again (set this to false, run Lift Test, rebuild the table from the hi values).
+constexpr bool DR4B_USE_GRAVITY_FF = true;
+constexpr int DR4B_GRAVITY_POINTS = 6;
+constexpr double DR4B_GRAVITY_DEG[DR4B_GRAVITY_POINTS] = {10.0, 131.0, 207.0, 269.0, 336.0, 431.0};
+constexpr double DR4B_GRAVITY_MV[DR4B_GRAVITY_POINTS] = {0.0, 1995.0, 2275.0, 3185.0, 4095.0, 6335.0};
+constexpr double DR4B_GRAVITY_MAX_MV = 10000.0;
+
+double gravityHoldMv(double position) {
+    if (position <= DR4B_GRAVITY_DEG[0]) return DR4B_GRAVITY_MV[0];
+    for (int i = 1; i < DR4B_GRAVITY_POINTS; i++) {
+        if (position <= DR4B_GRAVITY_DEG[i] || i == DR4B_GRAVITY_POINTS - 1) {
+            // Between point i-1 and i (past the last point: the last slope, carried on)
+            const double part = (position - DR4B_GRAVITY_DEG[i - 1]) / (DR4B_GRAVITY_DEG[i] - DR4B_GRAVITY_DEG[i - 1]);
+            const double mv = DR4B_GRAVITY_MV[i - 1] + part * (DR4B_GRAVITY_MV[i] - DR4B_GRAVITY_MV[i - 1]);
+            return std::min(mv, DR4B_GRAVITY_MAX_MV);
+        }
+    }
+    return 0.0;
+}
 
 // Simple PID switch. true  = the original-style loop: DR4B_KP / DR4B_KD (350 / 10) straight on the real
 //                             target, no sliding setpoint, no speed feedforward, no motor hold.
@@ -547,6 +587,16 @@ void runDR4BPID() {
         if (output > maxVoltage) output = maxVoltage;
         if (output < -maxVoltage) output = -maxVoltage;
 
+        // Plus what it takes to hold the lift's weight (outside the cap above: near the target the cap is
+        // DR4B_MAX_HOLD_VOLTAGE, less than the top heights need just to stay up)
+#ifndef RW_SIM_PROS
+        if (DR4B_USE_GRAVITY_FF) {
+            output += gravityHoldMv(position);
+            if (output > DR4B_MAX_MOVE_VOLTAGE) output = DR4B_MAX_MOVE_VOLTAGE;
+            if (output < -DR4B_MAX_MOVE_VOLTAGE) output = -DR4B_MAX_MOVE_VOLTAGE;
+        }
+#endif
+
         // Pin pickup lift: the move is too short for the PID/feedforward to build enough power,
         // so push with at least PIN_LIFT_MIN_VOLTAGE until it is almost there
         if (dr4bTargetForced && distToTarget > 2.0 && output < PIN_LIFT_MIN_VOLTAGE) {
@@ -560,10 +610,26 @@ void runDR4BPID() {
     }
 }
 
+// The extra degrees past a stack height that the lift is told to go (ALLIANCE_LIFT_EXTRA). 0 for anything that
+// isn't one of the stack heights (the loader carry, the toggles, the neutral cup...).
+double getStackAimExtra(double height) {
+#ifdef RW_SIM_PROS
+    (void)height;
+    return 0.0;   // the simulator's lift has no weight: it gets to its target, so there's nothing to make up
+#endif
+    for (int i = 0; i < NUM_STACK_HEIGHTS; i++) {
+        const double stackHeight = std::max(ALLIANCE_HEIGHTS[i], DR4B_BOTTOM_DEADZONE + 1.0);   // as getStackHeight() gives it
+        if (std::fabs(height - stackHeight) < 0.5) return ALLIANCE_LIFT_EXTRA[i];
+    }
+    return 0.0;
+}
+
 // Lift height (degrees) for stack position count (1-5) on the alliance goal. The autons use this.
 // (GoalType is kept for the autons' calls; there's only the alliance height list now.)
 double getStackHeight(GoalType goal, int count) {
     (void)goal;
+    if (count < 1) count = 1;
+    if (count > NUM_STACK_HEIGHTS) count = NUM_STACK_HEIGHTS;
     double height = ALLIANCE_HEIGHTS[count - 1];
 
     // PID is off in the bottom deadzone, so keep targets above it
@@ -574,10 +640,17 @@ double getStackHeight(GoalType goal, int count) {
     return height;
 }
 
+// Driver control has started: the readouts below own controller lines 1 and 2 (not in auton or while disabled)
+static std::atomic<bool> driverActive{false};
+static bool driverScreenOn() {
+    if (!driverActive || pros::competition::is_autonomous()) return false;
+    return !(pros::competition::is_connected() && pros::competition::is_disabled());
+}
+
 // Initialize
 void initialize() {
     // RW: calibrates the IMU (keep the robot still ~2 s), starts odometry (+ MCL if it's on in
-    // src/rw-config.cpp). Replaces chassis.calibrate(). Also starts the controller screen and the auton selector.
+    // src/rw-config.cpp). Replaces chassis.calibrate(). Also starts the controller screen.
     runPreAutonomous();
 
     // Make the lift rotation sensor update every 5 ms (default is 20 ms) so the PID
@@ -603,7 +676,7 @@ void initialize() {
     });
 
     // Readouts on the controller screen (see CONTROLLER_READOUT), lines 2 and 3, through the controller screen task
-    // (src/pad.cpp). Only during driver control: disabled, the selector has the screen; in auton the route / tool.
+    // (src/pad.cpp). Only during driver control: in auton the route / tool has the screen.
     static pros::Task screenTask([]() {
         bool secondLine = false;
         while (true) {
@@ -639,17 +712,17 @@ void initialize() {
     });
 }
 
-// Field control connected, waiting for auton to start: the selector task (src/auton-select.cpp) has the controller
+// Field control connected, waiting for auton to start
 void competition_initialize() {}
 
-// Disabled (before auton, and between auton and driver): the selector task picks with LEFT / RIGHT
+// Disabled (before auton, and between auton and driver)
 void disabled() {}
 
 // Autonomous: field control / a competition switch starts it (or a Timed Run)
 void autonomous() {
     dr4bSlewDown = DR4B_AUTON_SLEW_DOWN;   // lift lowers a little slower in auton
 
-    // Runs what's picked on the controller (runAutonomous() in src/rw-user.cpp)
+    // Runs the auton uncommented in runAutonomous() (src/rw-user.cpp)
     runAutonomous();
 }
 
@@ -678,8 +751,8 @@ static void driverSetup() {
 
 // Driver control
 void opcontrol() {
-    // Driver control owns controller lines 1 and 2 from here (the selector only works while disabled)
-    driverStarting();
+    // Driver control owns controller lines 1 and 2 from here
+    driverActive = true;
     driverSetup();
 
     // Claw keeps spinning forward after R1 until R2 is used

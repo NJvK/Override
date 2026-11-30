@@ -81,7 +81,10 @@ inline constexpr double FP_STEER_TIME_S = 0.20;
 // was a full-lock swerve.
 inline constexpr double FP_STEER_MAX_OFF = 4.0;
 inline constexpr double FP_STEER_PREVIEW_S = 0.08;  // looks this far ahead in time for the curve's bend (covers the motors' lag)
-inline constexpr double FP_HEADING_GAIN = 6.0;      // pointing correction at low speed (degrees/s of turn per degree off)
+inline constexpr double FP_HEADING_GAIN = 9.0;      // pointing correction at low speed (degrees/s of turn per degree off)
+                                                    // (was 6.0: 2026-11-28 Curve Test ended 7-8 deg short of the end
+                                                    // heading on the forward curve. Sim: 9 = -3.4 -> -2.5 deg, Skills
+                                                    // unchanged. Wobbles side to side as it slows down = too high)
 inline constexpr double FP_FF_ACCEL_MAX = 300.0;    // most wheel acceleration the feedforward asks for (in/s^2)
 inline constexpr double FP_SPEED_FEEDBACK = 0.20;   // extra volts per in/s a side is off its speed (was 0.10: too weak to hold the
                                                     // planned braking when the drive is slower than the feedforward thinks)
@@ -91,9 +94,9 @@ inline constexpr double FP_STOP_GAIN = 8.0;
 inline constexpr double FP_END_TOLERANCE = 0.6;     // inches from the end of a curve that counts as there
 // With the lift up it drives slower so it doesn't tip: full speed with the lift at or below LO, FP_TALL_SPEED at HI
 // and above, a straight line between. "The lift" here is the higher of where it is and where it's been told to go,
-// so the cap is already on while it climbs. With main.cpp's ALLIANCE_HEIGHTS (160 / 240 / 315 / 395 / 522) that's
-// 56 for spot 1, 53 for spot 2, 43 for spot 3 and 32 for spots 4 and 5: each stack spot a bit slower than the last,
-// and only the top two at the slow speed. (There used to be a flat 28 in/s cap for everything above spot 2.)
+// so the cap is already on while it climbs. With main.cpp's ALLIANCE_HEIGHTS (64.2 / 110.7 / 191.9 / 279.8 / 362.1,
+// re-measured 2026-11-28) that's 56 for spots 1-3, 48 for spot 4 and 36 for spot 5. (With the old heights,
+// 160 / 240 / 315 / 395 / 522, it was 56 / 53 / 43 / 32 / 32.) (There used to be a flat 28 in/s cap above spot 2.)
 inline constexpr double FP_TALL_LIFT_LO = 220.0;    // lift degrees
 inline constexpr double FP_TALL_LIFT_HI = 400.0;
 inline constexpr double FP_TALL_SPEED = 31.0;       // in/s
@@ -137,8 +140,10 @@ inline constexpr double FP_SCORE_GATE_IN = 7.0;
 inline constexpr int FP_GATE_MAX_MS = 1500;             // holding: stops waiting after this long
 // Gate creep (gateEta): instead of stopping at the gate to wait for the lift, it works out how long the lift still
 // needs and drives just fast enough (never over FP_MOVING_SPEED) to reach the gate as the lift gets there.
-inline constexpr double FP_LIFT_UP_DPS = 550.0;         // about how fast the lift climbs (deg/s); lower = drives in slower
-inline constexpr double FP_LIFT_START_S = 0.25;         // ...plus this long to get going and settle (seconds)
+inline constexpr double FP_LIFT_UP_DPS = 530.0;         // about how fast the lift climbs (deg/s); lower = drives in slower
+                                                        // (Lift Test 2026-11-28: 530, was 550)
+inline constexpr double FP_LIFT_START_S = 0.15;         // ...plus this long to get going and settle (seconds)
+                                                        // (Lift Test 2026-11-28: 0.15, was 0.25)
 // "Late" lifting (ScorePlan::liftLate): the lift stays down while the robot turns and drives, and starts up when the
 // time left to the gate is the time the lift needs (liftSeconds) plus this margin. If the lift on the robot is slower
 // than FP_LIFT_UP_DPS says, the robot creeps the last stretch waiting for it: lower FP_LIFT_UP_DPS.
@@ -373,7 +378,9 @@ void finishSafe(bool stopDrive = true);
 //   LIFT
 // =====================================================================
 void liftTo(double height);           // to a height with the lift PID
-void liftHopThen(double thenHeight);  // pickup hop FP_PICKUP_LIFT_DELAY_MS from now, then on to thenHeight (-1 = hold there)
+void liftHopThen(double thenHeight, double hopDeg = -1, int delayMs = -1);  // pickup hop FP_PICKUP_LIFT_DELAY_MS
+                                      // (or delayMs) from now, up to PIN_LIFT_HEIGHT (or hopDeg), then on to thenHeight
+                                      // (-1 = hold there)
 void liftAfterHop(double height);     // to a height, but if a pickup hop is waiting or running it finishes first
 double liftSeconds(double height);    // about how long the lift takes to get up to a height from the bottom
 void liftDown();                      // all the way down as fast as it goes, then a light hold on the bottom
@@ -395,6 +402,8 @@ void clawOpen();
 void clawClose();
 void clawCloseAgain();   // restarts the full-speed squeeze
 void clawOff();
+// true = once closing, the claw stays at full speed until it's opened or turned off (no drop to FP_CLAW_HOLD_MV)
+void clawKeepRunning(bool on);
 bool clawHolding();      // closing or on its hold
 void flipperUp();        // flips (and the intake runs while it's up)
 void flipperDown();
@@ -426,6 +435,12 @@ struct CupFix {
     double x = 0, y = 0, spread = 0;
 };
 CupFix locateCup(int ms);
+// Robot standing still: the field camera looks for a goal's AprilTag (tagId, -1 = any) for up to `ms`, where the goal
+// should be at (goalX, goalY) (route coordinates), trusting a tag up to windowIn inches sideways of that. With at least
+// minSeen sightings it returns true and puts where the goal really is (route coordinates, the median) in `found`.
+// Only the tag's direction is used (like the approaches' lining up), so it corrects sideways, not distance.
+// Stops looking early once it has 2 x minSeen sightings. The simulator: SIM_GOAL_SHIFT="dx,dy" (or never seen).
+bool lookForGoalTag(double goalX, double goalY, int tagId, int ms, double windowIn, int minSeen, Vec& found);
 
 // =====================================================================
 //   SERVICE
@@ -476,8 +491,9 @@ MoveEnd follow(const Curve& curve, const MoveOptions& options);
 void setGateHold(bool hold);   // whether the scoring moves below may stop at the lift gate (default true; skills: false)
 // Turns in place to a route heading, the short way round. false = time is up.
 bool spinTo(double heading, int maxMs = 1500);
-// Full power straight ahead until it has gone this far (odometry) or stopped against something. false = time is up.
-bool shoveForward(double inches, int maxMs);
+// Full power (or `volts`) straight ahead until it has gone this far (odometry) or stopped against something.
+// false = time is up.
+bool shoveForward(double inches, int maxMs, double volts = 12.0);
 
 // =====================================================================
 //   ROUTE HELPERS
@@ -528,6 +544,21 @@ struct ScorePlan {
     // The lift never starts up before this time (elapsed() ms; 0 = no limit), e.g. so the intake can finish passing a
     // pin to the flipper. If that makes it late, the robot keeps rolling in slowly while the lift catches up.
     int liftNotBeforeMs = 0;
+    // Picking a pin up on the way: the hop after the claw closes. -1 = the usual (PIN_LIFT_HEIGHT, FP_PICKUP_LIFT_DELAY_MS)
+    double pickupHopDeg = -1;          // hops to at least this height
+    int pickupHopDelayMs = -1;         // this long after the claw starts closing (0 = at once)
+    // true = it stops at the pin: brakes once the pin is in the claw and closes the claw, waits until the robot has
+    // stopped (at least pinStopMinMs, at most pinStopMaxMs), then the hop up to pickupHopDeg (waits for it, at most
+    // pinStopMaxMs), then drives on to the goal. false = it closes on the pin on the move.
+    bool stopAtPin = false;
+    // Degrees above `height` to let go at (the stack height's extra aim, main.cpp's ALLIANCE_LIFT_EXTRA, still applies)
+    double liftMore = 0;
+    int pinStopMinMs = 150;
+    int pinStopMaxMs = 600;
+    // With stopAtPin: after the hop, it turns in place this many degrees (+ = clockwise) before it drives on (0 = no turn)
+    double pinTurnAfter = 0;
+    // With stopAtPin: the claw starts closing this many inches before the robot stops at the pin (0 = once stopped)
+    double pinCloseEarlyIn = 0;
 };
 // Stopped at a goal: lets go as described above, with a distance-sensor reset while it stands there (FP_RESET_AT_GOALS).
 // The scoring functions call it themselves; a route that drives into a goal its own way calls it too. false = time up.

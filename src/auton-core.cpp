@@ -136,6 +136,9 @@ bool fpLiftPending = false;       // a pickup hop waiting for its start time
 uint32_t fpLiftPendingAtMs = 0;
 double fpHopThen = -1.0;          // height to go to after the hop (-1 = stay at the hop height)
 double fpHopGoal = 0.0;
+double fpHopHeight = PIN_LIFT_HEIGHT;   // the hop goes up to at least this (liftHopThen's hopDeg)
+double fpMoreHeight = -1.0;             // the current score's height with ScorePlan::liftMore added (-1 = none)...
+double fpMoreAim = 0.0;                 // ...and the extra aim of the stack height it came from
 uint32_t fpHopStartMs = 0;
 // Tip guard (the checks are in service()). While the robot is tipping the lift stays down whatever the route asks
 // for; what the route asked for last is remembered and done once it's level again.
@@ -166,13 +169,19 @@ void liftTo(double height) {
     DR4B.set_brake_mode_all(pros::E_MOTOR_BRAKE_COAST);
     dr4bSettling = false;
     dr4bTargetForced = false;
-    dr4bTarget = height;
+    // A stack height: told to go a bit past it, since it stops short (main.cpp's ALLIANCE_LIFT_EXTRA). fpLiftGoal
+    // stays the real height, so liftReady() and everything waiting on the lift still use where it has to be.
+    // A score with ScorePlan::liftMore: that height isn't a stack height, but it still gets its stack's extra
+    double aim = getStackAimExtra(height);
+    if (fpMoreHeight >= 0.0 && std::fabs(height - fpMoreHeight) < 0.5) aim = fpMoreAim;
+    dr4bTarget = height + aim;
     dr4bManualMode = false;
 }
-void liftHopThen(double thenHeight) {
+void liftHopThen(double thenHeight, double hopDeg, int delayMs) {
     fpLiftPending = true;
-    fpLiftPendingAtMs = pros::millis() + FP_PICKUP_LIFT_DELAY_MS;
+    fpLiftPendingAtMs = pros::millis() + (delayMs >= 0 ? delayMs : FP_PICKUP_LIFT_DELAY_MS);
     fpHopThen = thenHeight;
+    fpHopHeight = hopDeg >= 0.0 ? hopDeg : PIN_LIFT_HEIGHT;   // (delay 0: the hop starts on the next 10 ms tick)
 }
 namespace {
 // Full power up to max(PIN_LIFT_HEIGHT, here + PIN_LIFT_MIN_RISE) like driver control, then on to fpHopThen
@@ -180,7 +189,7 @@ void startHop() {
     fpLiftPending = false;
     fpLiftPress = false;
     fpLiftMode = LiftMode::hop;
-    fpHopGoal = std::max(PIN_LIFT_HEIGHT, getDR4BPosition() + PIN_LIFT_MIN_RISE);
+    fpHopGoal = std::max(fpHopHeight, getDR4BPosition() + PIN_LIFT_MIN_RISE);
     fpHopStartMs = pros::millis();
     dr4bManualMode = true;
     dr4bSettling = false;
@@ -270,6 +279,7 @@ namespace {
 enum class ClawMode { off, opening, closing, hold };
 ClawMode fpClawMode = ClawMode::off;
 uint32_t fpClawSinceMs = 0;
+bool fpClawKeepRunning = false;
 void clawSet(ClawMode mode) {
     if (fpClawMode == mode) return;
     if (mode == ClawMode::closing && fpClawMode == ClawMode::hold) return;       // already holding
@@ -281,6 +291,10 @@ void clawOpen() { clawSet(ClawMode::opening); }
 void clawClose() { clawSet(ClawMode::closing); }
 void clawCloseAgain() { fpClawMode = ClawMode::closing; fpClawSinceMs = pros::millis(); }
 void clawOff() { clawSet(ClawMode::off); }
+void clawKeepRunning(bool on) {
+    fpClawKeepRunning = on;
+    if (on && fpClawMode == ClawMode::hold) fpClawMode = ClawMode::closing;   // back to full speed now
+}
 bool clawHolding() { return fpClawMode == ClawMode::closing || fpClawMode == ClawMode::hold; }
 // The claw camera is only read with the claw open (FP_CLAW_CAM_OPEN_MS): closed, its arms fill the picture
 static bool clawOpenForCamera() {
@@ -577,6 +591,51 @@ void aimStop() {
 Vec aimShift() { return fpAimShift; }
 int aimSightings() { return fpAimSightings; }
 
+bool lookForGoalTag(double goalX, double goalY, int tagId, int ms, double windowIn, int minSeen, Vec& found) {
+    // cameraSighting reads these. The aim itself stays off (fpAimKind none), so no curve is nudged while it looks.
+    aimStop();
+    const double oldWindow = fpAimWindow;
+    const int oldTag = fpAimTagId;
+    fpAimWindow = windowIn;
+    fpAimTagId = tagId;
+    fpAimSpot = toField({goalX, goalY});
+    std::vector<double> xs, ys;
+    const uint32_t start = pros::millis();
+    while (pros::millis() - start < static_cast<uint32_t>(ms) && static_cast<int>(xs.size()) < 2 * minSeen) {
+        service();
+        if (std::fabs(odom_turn_rate_dps) <= FP_AIM_MAX_TURN_DPS) {
+            const PastPose then = poseAgo(FP_CAM_LATENCY_MS);
+            const Vec spot = cameraSpot(Cam::field, then);
+            const double dx = fpAimSpot.x - spot.x, dy = fpAimSpot.y - spot.y;
+            const double dist = std::hypot(dx, dy);
+            const double expected = wrap180(std::atan2(dx, dy) * 180.0 / FP_PI - then.heading);
+            double sideways = 0;
+            if (dist >= FP_GOAL_AIM_MIN_DIST && dist <= FP_GOAL_AIM_MAX_DIST &&
+                std::fabs(expected - camYaw(Cam::field)) <= FP_CAM_FOV_DEG / 2.0 + 8.0 &&
+                cameraSighting(Cam::field, AimKind::goalTag, then, spot, expected, dist, sideways)) {
+                const Vec across = rightOf(then.heading + expected);
+                xs.push_back(fpAimSpot.x + across.x * sideways);
+                ys.push_back(fpAimSpot.y + across.y * sideways);
+            }
+        }
+        pros::delay(FP_AIM_PERIOD_MS);
+    }
+    fpAimWindow = oldWindow;
+    fpAimTagId = oldTag;
+    const int seen = static_cast<int>(xs.size());
+    if (seen < minSeen) {
+        std::printf("%s %5.2f s  look for goal tag %d: seen %d times in %d ms (not enough, drives on odometry)\n", fpRouteName,
+                    elapsed() / 1000.0, tagId, seen, static_cast<int>(pros::millis() - start));
+        return false;
+    }
+    std::nth_element(xs.begin(), xs.begin() + seen / 2, xs.end());
+    std::nth_element(ys.begin(), ys.begin() + seen / 2, ys.end());
+    found = toRoute({xs[seen / 2], ys[seen / 2]});
+    std::printf("%s %5.2f s  look for goal tag %d: seen %d times, goal at x %.1f y %.1f (%.1f in from where odometry put it)\n",
+                fpRouteName, elapsed() / 1000.0, tagId, seen, found.x, found.y, std::hypot(found.x - goalX, found.y - goalY));
+    return true;
+}
+
 // =====================================================================
 //   VISION PICKUP TOOL: find one cup with both cameras (src/tuning.cpp, tuneVisionPickup)
 // =====================================================================
@@ -740,7 +799,8 @@ void service() {
             break;
         case ClawMode::closing:
             claw.move_velocity(FP_CLAW_RPM);
-            if (now - fpClawSinceMs >= static_cast<uint32_t>(FP_CLAW_FAST_MS)) fpClawMode = ClawMode::hold;
+            // (clawKeepRunning: stays at full speed until it lets go, never drops to the hold)
+            if (!fpClawKeepRunning && now - fpClawSinceMs >= static_cast<uint32_t>(FP_CLAW_FAST_MS)) fpClawMode = ClawMode::hold;
             break;
         case ClawMode::hold:
             claw.move_voltage(FP_CLAW_HOLD_MV);
@@ -787,6 +847,7 @@ void coreStart(const char* routeName, int limitMs) {
     fpLimitMs = limitMs;
     fpEndReserveMs = FP_COAST_BEFORE_END_MS;
     fpTimeUp = false;
+    fpClawKeepRunning = false;   // (a route turns it on itself: clawKeepRunning)
     fpPastFilled = 0;
     fpLiftMode = LiftMode::idle;
     fpLiftPending = false;
@@ -1196,7 +1257,7 @@ bool spinTo(double heading, int maxMs) {
     return true;
 }
 
-bool shoveForward(double inches, int maxMs) {
+bool shoveForward(double inches, int maxMs, double volts) {
     const double startX = x_pos, startY = y_pos;
     uint32_t start = pros::millis();
     int stalledMs = 0;
@@ -1207,7 +1268,7 @@ bool shoveForward(double inches, int maxMs) {
             return false;
         }
         if (std::hypot(x_pos - startX, y_pos - startY) >= inches) break;
-        driveChassis(12.0, 12.0);
+        driveChassis(volts, volts);
         if (odom_speed_ips < 1.0 && pros::millis() - start > 200) stalledMs += 10;
         else stalledMs = 0;
         if (stalledMs >= FP_STALL_MS) break;   // against something
@@ -1292,8 +1353,73 @@ void capSpeed(Curve& curve, double fromAt, double toAt, double speed) {
 }
 
 // The scoring move: along the curve (through a pin first, if there is one) into the goal, lift up in time, let go.
-bool runScore(std::vector<Node> nodes, const PinPlan* pin, const ScorePlan& plan) {
+bool runScore(std::vector<Node> nodes, const PinPlan* pin, const ScorePlan& planIn) {
     if (nodes.size() < 2) return !fpTimeUp;
+    ScorePlan plan = planIn;
+    if (plan.liftMore != 0.0) {
+        // Lets go higher (or lower) than the stack height, keeping that stack height's extra aim (main.cpp)
+        fpMoreAim = getStackAimExtra(plan.height);
+        plan.height += plan.liftMore;
+        plan.liftMore = 0.0;   // (once: the stop-at-pin part passes this plan on)
+        fpMoreHeight = plan.height;
+    } else if (std::fabs(plan.height - fpMoreHeight) >= 0.5) {
+        fpMoreHeight = -1.0;   // an ordinary score: nothing left over from an earlier one
+    }
+    if (pin && plan.stopAtPin && pin->node > 0 && pin->node + 1 < static_cast<int>(nodes.size())) {
+        // Stop at the pin: drive to it and brake with it in the claw, close, hop the lift, then score from there
+        std::vector<Node> toPin(nodes.begin(), nodes.begin() + pin->node + 1);
+        Curve curve = makeCurve(toPin, false, FP_MAX_SPEED, 0.0);
+        const double grabAt = curve.length();
+        addSlowdown(curve, grabAt, pin->slowMs, FP_PICKUP_SLOW_SPEED);
+        aimAt(AimKind::pin, pin->x, pin->y);
+        MoveOptions options;
+        options.tick = [&](double done, double left) {
+            (void)left;
+            if (plan.pinCloseEarlyIn > 0.0 && grabAt - done <= plan.pinCloseEarlyIn) {
+                clawClose();       // starts closing this far before the stop (it rolls on into the pin closing)
+            } else if (grabAt - done <= FP_CLAW_OPEN_DIST) {
+                clawOpen();
+                liftDown();        // lift pushed down onto the floor while it goes in for the pin
+                liftPress(true);
+            }
+            // Drives all the way to the grab spot: no stopping early when the pin is merely near the claw's middle
+            // (2026-11-29: stopping at FP_GRAB_TOLERANCE left it ~2.5" short, "move farther into the pin")
+            return true;
+        };
+        MoveEnd end = follow(curve, options);
+        aimStop();
+        stopChassis(pros::MotorBrake::brake);
+        if (end == MoveEnd::timeUp) return false;
+        clawClose();
+        liftPress(false);
+        Vec gone = toField({pin->mclX, pin->mclY});
+        fieldMclPinPickedUp(gone.x, gone.y);   // MCL stops expecting a pin there
+        // Drivetrain stopped first (the claw closes meanwhile), then the lift goes up a little
+        const uint32_t stopStart = pros::millis();
+        while ((std::fabs(odom_speed_ips) > 1.0 || pros::millis() - stopStart < static_cast<uint32_t>(plan.pinStopMinMs)) &&
+               pros::millis() - stopStart < static_cast<uint32_t>(plan.pinStopMaxMs)) {
+            if (!waitMs(10)) return false;
+        }
+        note("pin in the claw: stopped");
+        liftHopThen(-1.0, plan.pickupHopDeg, plan.pickupHopDelayMs);   // up a little, and holds there
+        const double hop = plan.pickupHopDeg >= 0.0 ? plan.pickupHopDeg : PIN_LIFT_HEIGHT;
+        const uint32_t waitStart = pros::millis();
+        while ((fpLiftPending || getDR4BPosition() < hop - 3.0) &&
+               pros::millis() - waitStart < static_cast<uint32_t>(plan.pinStopMaxMs)) {
+            if (!waitMs(10)) return false;
+        }
+        int from = pin->node + 1;
+        if (plan.pinTurnAfter != 0.0) {
+            if (!spinTo(hereNode().heading + plan.pinTurnAfter)) return false;
+            // The node after the pin is the straight lead-out on the old heading: driving it would turn the robot
+            // straight back. Skip it (when there's a node after it to go to).
+            if (from + 1 < static_cast<int>(nodes.size())) from++;
+        }
+        note("pin lifted: on to the goal");
+        std::vector<Node> rest = {hereNode()};
+        rest.insert(rest.end(), nodes.begin() + from, nodes.end());
+        return runScore(rest, nullptr, plan);
+    }
     // The curve carries on past the spot where the claw should be on the goal: the goal stops the robot
     const double push = std::max(plan.pushIn, 0.0);
     if (push > 0.0) nodes.push_back(along(nodes.back(), push));
@@ -1368,7 +1494,7 @@ bool runScore(std::vector<Node> nodes, const PinPlan* pin, const ScorePlan& plan
                 note("claw closes on a pin");
                 clawClose();
                 liftPress(false);
-                liftHopThen(plan.liftLate ? -1.0 : plan.height);
+                liftHopThen(plan.liftLate ? -1.0 : plan.height, plan.pickupHopDeg, plan.pickupHopDelayMs);
                 if (!plan.liftLate) liftStarted = true;
                 aimStop();
                 Vec gone = toField({pin->mclX, pin->mclY});
@@ -1393,7 +1519,7 @@ bool runScore(std::vector<Node> nodes, const PinPlan* pin, const ScorePlan& plan
     if (!grabbed) {   // the curve ended before the grab spot (stalled / timed out): close anyway
         clawClose();
         liftPress(false);
-        liftHopThen(plan.height);
+        liftHopThen(plan.height, plan.pickupHopDeg, plan.pickupHopDelayMs);
         liftStarted = true;
     }
     // The move ended before the lift was up (it met the goal early, or the lift is slower than FP_LIFT_UP_DPS): wait

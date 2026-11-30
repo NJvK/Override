@@ -83,6 +83,8 @@ extern double dr4bSlewDown;   // top speed (degrees/second) the lift PID lowers 
 // Lift functions (in main.cpp)
 double getDR4BPosition();
 double getStackHeight(GoalType goal, int count);
+// Extra degrees the lift PID is told to go past a stack height (0 for other heights): see ALLIANCE_LIFT_EXTRA
+double getStackAimExtra(double height);
 
 // Autonomous: the 4-pin qual auton (src/fourpin.cpp, declared in include/fourpin.hpp).
 // Call it from runAutonomous() in src/rw-user.cpp.

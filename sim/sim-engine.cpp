@@ -611,6 +611,28 @@ void setCompetition(bool enabled, bool autonomous) {
   comp_auton = autonomous;
 }
 
+void autonStart(double x, double y, double heading_deg, double time_limit_s) {
+  if (!world.time_given) world.time_limit_s = time_limit_s;
+  if (!world.start_given) {
+    double old_deg = true_heading * 180.0 / PI;
+    true_x = x;
+    true_y = y;
+    true_heading = heading_deg * PI / 180.0;
+    // The IMUs keep reading what they read (the robot was carried, not turned)
+    for (auto& entry : imus()) entry.second.zero_true_deg += heading_deg - old_deg;
+    for (int i = 0; i < HISTORY; i++) { hist_x[i] = true_x; hist_y[i] = true_y; hist_h[i] = true_heading; }
+    hist_count = 1;
+    // RW's numbers now line up with the new spot
+    resolveFrame(belief.x ? *belief.x : 0, belief.y ? *belief.y : 0, belief.heading ? belief.heading() : 0);
+    // Start the replay over from the new spot
+    samples.clear();
+    if (recording) recordSample();
+  }
+  std::printf("Auton start: x %.1f, y %.1f, heading %.1f, %.0f s limit\n", true_x, true_y, true_heading * 180.0 / PI,
+              world.time_limit_s);
+  std::fflush(stdout);
+}
+
 void startRecording(const std::string& name, const std::string& viewer, const std::string& output) {
   run_name = name;
   viewer_path = viewer;

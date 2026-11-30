@@ -40,4 +40,8 @@ namespace rwsim {
   // Competition
   bool competitionEnabled();
   bool competitionAutonomous();
+
+  // Called by an auton (inside #ifdef RW_SIM_PROS) before it moves: puts the robot on its real start spot
+  // (field-centered inches, compass heading) and sets how long the run lasts. --start / --time win over these.
+  void autonStart(double x, double y, double heading_deg, double time_limit_s);
 }

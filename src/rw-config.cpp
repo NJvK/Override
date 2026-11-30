@@ -73,6 +73,9 @@ double heading_correction_kp = 1.2, heading_correction_ki = 0, heading_correctio
 
 // Enable or disable the use of tracking wheels
 bool using_horizontal_tracker = true;   // horizontal tracking wheel on port 13
+// 2026-11-28: it slipped (Odom Check read 22" for a 24" push, then 45" for 48" while the drive motors read 48 / 49)
+// and was off for a bit. Back on. Check: push 48" in Odom Check, Y should match L / R within about 0.5".
+// If it still slips, set this to false: forward distance then comes from the drive motors (wheel_distance_in).
 bool using_vertical_tracker = true;     // vertical tracking wheel on port 14
 
 // IGNORE THESE IF YOU ARE NOT USING TRACKING WHEELS
@@ -84,7 +87,9 @@ double horizontal_tracker_dist_from_center = 1.25;
 // Measured: the vertical wheel is 0.5" left of the center (and 3.25" forward, which doesn't matter for it)
 double vertical_tracker_dist_from_center = -0.5;
 double horizontal_tracker_diameter = 2.00836820084; // ODOM_HORIZONTAL_DIAMETER (tuned with the push test)
-double vertical_tracker_diameter = 2.01258746176;   // ODOM_VERTICAL_DIAMETER (tuned with the 96" push test)
+// 2026-11-28: the wheel was slipping (fixed). With it fixed, Odom Check 48" tape push at 2.133: Y 48.42, drive motors
+// L 48.0 / R 48.0, so 2.133 * 48 / 48.42. Odom Check shows the diameter it's running with on line 1 ("d2.115").
+double vertical_tracker_diameter = 2.11451189079;
 
 // ============================================================================
 // LOCALIZATION: MCL + DISTANCE RESETS (everything for "the robot knows where it is" is in this block)
@@ -100,7 +105,7 @@ double vertical_tracker_diameter = 2.01258746176;   // ODOM_VERTICAL_DIAMETER (t
 //      (front / right / back / left). Set their ports above.
 //   2. Fill in each sensor's offset below: where the FACE of the sensor is, measured from the robot's center
 //      (9" from the back, centered side to side). X: + = right of center, - = left. Y: + = in front, - = behind.
-//   3. Run "Sensors + MCL" (picked on the controller) with the robot a tape-measured distance (2-4 ft) from a wall.
+//   3. Run "Sensors + MCL" (tuneSensors() in runAutonomous()) with the robot a tape-measured distance (2-4 ft) from a wall.
 //      If the reading is a little off, set distance_sensor_scale = (tape measure) / (reading).
 //   4. use_distance_resets = true. Run "Sensors + MCL" again from the skills start spot (A = a reset): X / Y should match
 //      the real spot, and "r" should show how many sensors reset it.
@@ -201,15 +206,18 @@ double distance_sensor_delay_msec = 40;
 // Multiplies every distance sensor reading (resets and MCL). V5 distance sensors often read 1-3% long.
 // To measure yours: put the robot a tape-measured distance from a wall (2-4 ft), then use
 // (measured distance) / (what the sensor reads). 1.0 = no correction
-double distance_sensor_scale = 1.0;
+double distance_sensor_scale = 1.0;   // checked 2026-11-28 with Sensors + MCL: F / R / B / L all matched a tape measure
 
 // Motion profiles and path following (driveProfiled, turnProfiled, followPath, followPathRamsete).
 // These use a model of your drive: drive_kS = volts to start moving, drive_kV = volts per in/s,
 // drive_kA = volts per in/s^2. Leave kV and kA at 0 to estimate them from drive_motor_rpm and
 // wheel_distance_in, or measure all three with measureDriveFeedforward()
-double drive_kS = 0.5;
-double drive_kV = 0;
-double drive_kA = 0;
+// Measured 2026-11-28 with the "Feedforward" tool, 3 runs averaged: kS 0.872 / 0.826 / 0.808,
+// kV 0.1632 / 0.1647 / 0.1650. kA from the 3rd run only (the first two came out 0: the tool's kA measurement was
+// redone, it now times the 9 V steps' rise to 63% of top speed: ~200 ms).
+double drive_kS = 0.835;
+double drive_kV = 0.1643;
+double drive_kA = 0.0326;
 double drive_motor_rpm = 600;          // Drive motor cartridge: 600 (blue), 200 (green), 100 (red)  (yours: blue 600, geared to 450 above)
 double profile_max_speed = 0;          // Top speed (in/s, 0 = 80% of the drive's top speed)
 double profile_max_accel = 100;        // Speed up / slow down rate (in/s^2): lower if the wheels slip

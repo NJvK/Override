@@ -1,11 +1,11 @@
 // =====================================================================
-//   TUNING TOOLS (picked on the controller like any auton: src/auton-select.cpp)
+//   TUNING TOOLS (picked like any auton: uncomment one in runAutonomous(), src/rw-user.cpp)
 // =====================================================================
 // Every reading is on the CONTROLLER screen (3 lines) and the full numbers are on the PROS terminal too.
 // The drive / spin / curve / lift tests use the same code the match routes do (src/auton-core.cpp: the curve
 // follower, spinTo, the lift service), so tuning them tunes Skills and the 4-pin.
 //
-// Running one: on a competition switch / field control, pick it with LEFT / RIGHT while disabled, then enable
+// Running one: uncomment it in runAutonomous() (src/rw-user.cpp), then on a competition switch / field control enable
 // autonomous. It runs until autonomous is switched off. After a test finishes, A runs it again (start it from the
 // same spot).
 //
@@ -23,6 +23,8 @@
 //                  off the curve. FP_LAT_ACCEL, FP_STEER_*, FP_HEADING_GAIN.
 //   Lift Test      robot still, lift to each alliance height from the bottom: time until the auton calls it
 //                  ready, against what it predicts. FP_LIFT_UP_DPS / FP_LIFT_START_S (lift-late timing).
+//   Lift Readout   the lift is limp, move it by hand: the lift rotation sensor's reading, live.
+//                  Heights for ALLIANCE_HEIGHTS (main.cpp), checking the sensor's zero.
 //   Sensors + MCL  at the skills start: the 4 distance sensors, X / Y, MCL spread. A = one distance reset now,
 //                  Y = back to the start pose. distance_sensor_scale, sensor offsets, use_mcl / resets.
 //   Claw Cam       the AI Vision sensor in the claw (port 5): src/ai-vision-tuning.cpp
@@ -31,7 +33,6 @@
 //   Vision Pickup  a cup / stack up to 30" ahead: the cameras find it, the auton pickup code drives to it and grabs it
 // =====================================================================
 #include "auton-core.hpp"
-#include "auton-select.hpp"
 #include "pad.hpp"
 #include "rw/hardware.h"
 
@@ -157,7 +158,9 @@ void tuneOdomCheck() {
     zero();
     while (!tuneExitWanted()) {
         if (pressed(pros::E_CONTROLLER_DIGITAL_A)) zero();
-        pad::line(0, "X%.2f Y%.2f", x_pos, y_pos);
+        // d = the vertical tracking wheel diameter this program runs with (shows the upload took), "off" = not used
+        if (using_vertical_tracker) pad::line(0, "X%.2f Y%.2f d%.3f", x_pos, y_pos, vertical_tracker_diameter);
+        else pad::line(0, "X%.2f Y%.2f d off", x_pos, y_pos);
         pad::line(1, "H%.1f L%.1f R%.1f", heading360(), driveInches(getLeftRotationDegree() - startLeft),
                   driveInches(getRightRotationDegree() - startRight));
         double each[3];
@@ -215,13 +218,20 @@ void tuneFeedforward() {
         if (!idle(800)) return;
         const double volts[6] = {3, -3, 6, -6, 9, -9};
         double steady[6];
-        double accelSum = 0, accelSpeedSum = 0;
-        int accelCount = 0;
+        // kA from how fast the 9 V steps speed up: a drive with volts = kS + kV * speed + kA * accel reaches 63% of
+        // its top speed after kA / kV seconds. Timing that rise works however the samples land. (It used to take the
+        // speed change over one 100 ms gap that had to start inside a 10 ms window: on the robot kA came out 0.)
+        double riseMs[2] = {-1, -1};
+        int riseCount = 0;
         for (int i = 0; i < 6; i++) {
             pad::line(2, "step %d/6  %+.0f V", i + 1, volts[i]);
             const uint32_t start = pros::millis();
-            double speedSum = 0, earlySpeed = 0;
-            int speedCount = 0, earlyMs = -1;
+            double speedSum = 0;
+            int speedCount = 0;
+            const int MAX_SAMPLES = 120;
+            int sampleMs[MAX_SAMPLES];
+            double sampleSpeed[MAX_SAMPLES];
+            int samples = 0;
             while (pros::millis() - start < 800) {
                 driveChassis(volts[i], volts[i]);
                 const int t = static_cast<int>(pros::millis() - start);
@@ -230,21 +240,32 @@ void tuneFeedforward() {
                     speedSum += speed;
                     speedCount++;
                 }
-                if (std::fabs(volts[i]) == 9.0) {   // how fast the 9 V steps speed up: kA
-                    if (t >= 30 && earlyMs < 0) {
-                        earlyMs = t;
-                        earlySpeed = speed;
-                    } else if (earlyMs >= 0 && t >= earlyMs + 100 && t < earlyMs + 110) {
-                        accelSum += (speed - earlySpeed) / ((t - earlyMs) / 1000.0);
-                        accelSpeedSum += (speed + earlySpeed) / 2.0;
-                        accelCount++;
-                    }
+                if (samples < MAX_SAMPLES) {
+                    sampleMs[samples] = t;
+                    sampleSpeed[samples] = speed;
+                    samples++;
                 }
                 pros::delay(10);
             }
             stopChassis(pros::MotorBrake::brake);
             steady[i] = speedCount > 0 ? speedSum / speedCount : 0.0;
             std::printf("Feedforward: %+.0f V -> %.1f in/s\n", volts[i], steady[i]);
+            if (std::fabs(volts[i]) == 9.0 && steady[i] > 1.0) {
+                // First moment past 63% of the top speed, between the two samples around it
+                const double target = 0.632 * steady[i];
+                for (int k = 1; k < samples; k++) {
+                    if (sampleSpeed[k] >= target) {
+                        const double before = sampleSpeed[k - 1], after = sampleSpeed[k];
+                        const double part = after > before ? (target - before) / (after - before) : 1.0;
+                        riseCount++;
+                        riseMs[i - 4] = sampleMs[k - 1] + part * (sampleMs[k] - sampleMs[k - 1]);
+                        break;
+                    }
+                }
+                std::printf("Feedforward: %+.0f V speed every ~10 ms:", volts[i]);
+                for (int k = 0; k < samples && sampleMs[k] <= 400; k++) std::printf(" %d:%.1f", sampleMs[k], sampleSpeed[k]);
+                std::printf("\n");
+            }
             if (!idle(500)) {
                 stopChassis(pros::MotorBrake::coast);
                 return;
@@ -262,13 +283,19 @@ void tuneFeedforward() {
         const double kV = (6 * sxy - sx * sy) / std::max(6 * sxx - sx * sx, 1e-9);
         const double kS = (sy - kV * sx) / 6;
         double kA = 0;
-        if (accelCount > 0 && accelSum > 0) {
-            const double accel = accelSum / accelCount, midSpeed = accelSpeedSum / accelCount;
-            kA = (9 - kS - kV * midSpeed) / accel;
+        if (riseCount > 0) {
+            double riseSum = 0;
+            for (int k = 0; k < 2; k++) if (riseMs[k] >= 0) riseSum += riseMs[k];
+            kA = kV * (riseSum / riseCount) / 1000.0;
         }
         std::printf("Feedforward: drive_kS = %.3f; drive_kV = %.4f; drive_kA = %.4f;  (src/rw-config.cpp)\n", kS, kV, kA);
+        std::printf("Feedforward: 63%% of top speed after %.0f / %.0f ms (+9 V / -9 V, -1 = never)\n", riseMs[0], riseMs[1]);
         pad::line(0, "kS %.3f  kV %.4f", kS, kV);
-        pad::line(1, "kA %.4f", kA);
+        if (riseCount > 0) {
+            pad::line(1, "kA %.4f %.0f/%.0fms", kA, riseMs[0], riseMs[1]);
+        } else {
+            pad::line(1, "kA none: no rise");
+        }
         pad::line(2, "rw-config  A=again");
     } while (again());
 }
@@ -279,7 +306,7 @@ void tuneFeedforward() {
 // DRIVE_TEST_IN forward with the curve follower, stop, the same back. Clear floor in front.
 //   line 1  F <time> <inches past the end (+ = overshot)> s<inches sideways>
 //   line 2  B ...the same for the drive back
-//   line 3  pk<top speed> H<heading error forward>/<back>
+//   line 3  pk<top speed forward>/<back> H<heading error forward>/<back> (whole degrees)
 // Overshoots (+) = brakes later than planned: lower FP_DECEL or FP_STOP_GAIN, raise FP_SPEED_FEEDBACK.
 // Stops short or creeps the last inches = raise FP_STOP_GAIN / drive_kS. Top speed under FP_MAX_SPEED = it can't
 // reach it (lower FP_MAX_SPEED to what it does reach, the speed plan is then honest).
@@ -297,7 +324,8 @@ void tuneDriveTest() {
         const MoveResult back = testMove(node(0, 0, 0), true);
         if (tuneExitWanted()) return;
         pad::line(1, "B %.2fs %+.1f s%+.1f", back.ms / 1000.0, back.past, back.side);
-        pad::line(2, "pk%.0f H%+.1f/%+.1f A", std::max(out.peak, back.peak), out.heading, back.heading);
+        // Top speed forward / back (the tracking wheels' speed), heading error forward / back
+        pad::line(2, "pk%.0f/%.0f H%+.0f/%+.0f A", out.peak, back.peak, out.heading, back.heading);
     } while (again());
 }
 
@@ -380,11 +408,14 @@ void tuneCurveTest() {
 // liftSeconds(), which the routes use to start the lift "as late as it can" (ScorePlan::liftLate).
 //   line 1  UP_DPS from the measured times (now)       -> FP_LIFT_UP_DPS
 //   line 2  START from the measured times (now)        -> FP_LIFT_START_S
-//   line 3  each height in turn: r<ready s> p<predicted s> s<settled within 3 deg s>
+//   line 3  each height in turn: r<ready s> p<predicted s> s<settled within 3 deg s>, or if it never got within
+//           FP_LIFT_READY_TOLERANCE: "<height> hi<highest it read> <volts the motor got>V <motor temp>C".
+//           While it runs, line 2 = the live reading. Fewer than 2 heights reached: lines 1-2 = the battery instead.
+//           The PROS terminal also gets the motor's current and the battery for each height.
 // Ready later than predicted = the robot creeps into goals waiting for the lift: use the measured numbers.
 void tuneLiftTest() {
     begin("lift test");
-    struct Row { double height, ready, predicted, settled; };
+    struct Row { double height, ready, predicted, settled, highest, last, volts, tempC; };
     do {
         std::vector<Row> rows;
         for (int spot = 1; spot <= 5; spot++) {
@@ -401,10 +432,13 @@ void tuneLiftTest() {
             liftTo(height);
             const uint32_t start = pros::millis();
             double ready = -1, settled = -1;
+            double highest = getDR4BPosition();
             uint32_t closeSince = 0;
             while (pros::millis() - start < 3000) {
                 if (!idle(10)) return;
                 const double t = (pros::millis() - start) / 1000.0;
+                highest = std::max(highest, getDR4BPosition());
+                pad::line(1, "up to %.0f: at %.0f", height, getDR4BPosition());   // what the lift sensor reads now
                 if (ready < 0 && liftReady()) ready = t;
                 if (std::fabs(getDR4BPosition() - height) <= 3.0) {
                     if (closeSince == 0) closeSince = pros::millis();
@@ -414,10 +448,14 @@ void tuneLiftTest() {
                 }
                 if (ready >= 0 && settled >= 0) break;
             }
-            const Row row = {height, ready, liftSeconds(height), settled};
+            // What the motor was being given at the end, and how hot it is (V5 motors cut their own power when hot)
+            const Row row = {height, ready, liftSeconds(height), settled, highest, getDR4BPosition(), DR4B.get_voltage() / 1000.0,
+                             DR4B.get_temperature()};
             rows.push_back(row);
-            std::printf("Lift Test: %.0f deg  ready %.2f s (predicted %.2f s)  settled %.2f s\n", row.height, row.ready, row.predicted,
-                        row.settled);
+            std::printf("Lift Test: %.0f deg  ready %.2f s (predicted %.2f s)  settled %.2f s  highest %.1f  ended at %.1f  "
+                        "motor %.2f V, %.0f C, %d mA, battery %.0f%% %.2f V\n",
+                        row.height, row.ready, row.predicted, row.settled, row.highest, row.last, row.volts, row.tempC,
+                        DR4B.get_current_draw(), pros::battery::get_capacity(), pros::battery::get_voltage() / 1000.0);
             pad::line(2, "%.0f r%.2f p%.2f", row.height, row.ready, row.predicted);
         }
         liftDown();
@@ -436,15 +474,27 @@ void tuneLiftTest() {
         const double fitStart = n >= 2 ? (sy - slope * sx) / n : 0.0;
         std::printf("Lift Test: fit FP_LIFT_UP_DPS = %.0f (now %.0f), FP_LIFT_START_S = %.2f (now %.2f)\n", fitDps, FP_LIFT_UP_DPS, fitStart,
                     FP_LIFT_START_S);
-        pad::line(0, "UP_DPS %.0f (%.0f)", fitDps, FP_LIFT_UP_DPS);
-        pad::line(1, "START %.2f (%.2f)", fitStart, FP_LIFT_START_S);
+        if (n >= 2) {
+            pad::line(0, "UP_DPS %.0f (%.0f)", fitDps, FP_LIFT_UP_DPS);
+            pad::line(1, "START %.2f (%.2f)", fitStart, FP_LIFT_START_S);
+        } else {
+            // Not enough heights reached to measure the lift's speed: the battery instead
+            pad::line(0, "no fit: %d reached", static_cast<int>(n));
+            pad::line(1, "battery %.0f%% %.1fV", pros::battery::get_capacity(), pros::battery::get_voltage() / 1000.0);
+        }
         // Line 3 goes through the heights one at a time until A (again)
         pressed(pros::E_CONTROLLER_DIGITAL_A);
         size_t showing = 0;
         bool runAgain = false;
         while (!runAgain) {
             const Row& row = rows[showing % rows.size()];
-            pad::line(2, "%.0f r%.2f p%.2f s%.2f", row.height, row.ready, row.predicted, row.settled);
+            if (row.ready < 0) {
+                // Never got within FP_LIFT_READY_TOLERANCE: the highest it read and where it ended up
+                // The highest it read, the volts the motor was given at the end, the motor's temperature
+                pad::line(2, "%.0f hi%.0f %.1fV %.0fC", row.height, row.highest, row.volts, row.tempC);
+            } else {
+                pad::line(2, "%.0f r%.2f p%.2f s%.2f", row.height, row.ready, row.predicted, row.settled);
+            }
             showing++;
             for (int k = 0; k < 150 && !runAgain; k++) {   // 1.5 s per height
                 if (tuneExitWanted()) return;
@@ -457,13 +507,46 @@ void tuneLiftTest() {
 }
 
 // =====================================================================
+//   LIFT READOUT
+// =====================================================================
+// The lift motor is limp the whole time (no hold, no PID): move the lift by hand and read the sensor. Nothing drives.
+// (No buttons: during autonomous on a competition switch / field control the brain ignores the controller.)
+//   line 1  the lift rotation sensor, degrees (what getDR4BPosition() reads: the number the heights are in)
+//   line 2  the highest it has read, and the lift motor's own count (degrees). Sensor and motor should move
+//           together: the sensor changing while the motor doesn't (or the other way) = something slipping.
+// The PROS terminal gets the reading twice a second.
+void tuneLiftReadout() {
+    begin("lift readout");
+    liftCoast();   // auton-core and the lift PID task both leave the lift alone, and the motor is limp
+    double highest = getDR4BPosition();
+    uint32_t lastPrint = 0;
+    while (!tuneExitWanted()) {
+        // Limp every loop, so nothing else can leave it holding
+        DR4B.set_brake_mode_all(pros::E_MOTOR_BRAKE_COAST);
+        DR4B.move_voltage(0);
+        const double position = getDR4BPosition();
+        highest = std::max(highest, position);
+        pad::line(0, "Lift %.1f deg", position);
+        pad::line(1, "hi %.0f  mot %.0f", highest, DR4B.get_position());
+        pad::line(2, "limp: move by hand");
+        if (pros::millis() - lastPrint >= 500) {
+            lastPrint = pros::millis();
+            std::printf("Lift Readout: sensor %.1f deg, highest %.1f, motor %.1f deg\n", position, highest, DR4B.get_position());
+        }
+        service();
+        pros::delay(20);
+    }
+}
+
+// =====================================================================
 //   SENSORS + MCL
 // =====================================================================
 // Put the robot at the skills start (back on the left wall, centered, facing right). Nothing moves; push it around
 // and watch X / Y follow.
 //   lines 1-2  each distance sensor in inches (x distance_sensor_scale; "--" = sees nothing)
 //   line 3     X, Y, MCL spread (small = sure; "s-" = MCL off), sensors the last A reset used
-// A = one distance reset now (what the autons do at goals / the loader), Y = back to the start pose.
+// A = one distance reset now (what the autons do at goals / the loader), Y = back to the start pose. The buttons don't
+// reach the robot in autonomous, so the reset also runs by itself after it's been pushed and then left still for 1 s.
 // Sensor scale: a tape-measured 2-4 ft from a wall, distance_sensor_scale = tape / reading.
 void tuneSensors() {
     begin("sensors");
@@ -471,10 +554,26 @@ void tuneSensors() {
     toStart();
     stopChassis(pros::MotorBrake::coast);
     int lastResets = -1;
+    // The buttons don't reach the robot in autonomous on a switch / field control, so the distance reset also runs by
+    // itself: once the robot has been pushed (more than 2") and then left still for a second, the same one the autons
+    // do at goals and the loader. Line 3 then shows r<sensors it used>; the terminal shows how far it moved X / Y.
+    double pushedX = x_pos, pushedY = y_pos;   // where the last reset (or the start) left it
+    uint32_t stillSince = 0;
     while (!tuneExitWanted()) {
-        if (pressed(pros::E_CONTROLLER_DIGITAL_A)) {
+        bool resetNow = pressed(pros::E_CONTROLLER_DIGITAL_A);
+        const bool still = std::fabs(odom_speed_ips) < 0.5 && std::fabs(odom_turn_rate_dps) < 5.0;
+        if (!still) stillSince = 0;
+        else if (stillSince == 0) stillSince = pros::millis();
+        if (still && stillSince != 0 && pros::millis() - stillSince >= 1000 && std::hypot(x_pos - pushedX, y_pos - pushedY) > 2.0) {
+            resetNow = true;
+        }
+        if (resetNow) {
+            const double beforeX = x_pos, beforeY = y_pos;
             lastResets = fieldAwareReset(FP_RESET_MAX_JUMP);
-            std::printf("Sensors: distance reset used %d sensors -> x %.2f y %.2f\n", lastResets, x_pos, y_pos);
+            std::printf("Sensors: distance reset used %d sensors: x %.2f -> %.2f, y %.2f -> %.2f\n", lastResets, beforeX, x_pos, beforeY,
+                        y_pos);
+            pushedX = x_pos;
+            pushedY = y_pos;
         }
         if (pressed(pros::E_CONTROLLER_DIGITAL_Y)) toStart();
         char f[12], r[12], b[12], l[12];

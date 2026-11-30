@@ -1,14 +1,35 @@
 #include "robot.hpp"          // rw-config.h + the robot's devices and lift functions
-#include "auton-select.hpp"   // the auton selector on the controller (src/auton-select.cpp)
+#include "fourpin.hpp"        // the 4-pin match autons (src/fourpin.cpp)
+#include "skills.hpp"         // skills (src/skills.cpp)
 #include "pad.hpp"            // the controller screen (src/pad.cpp)
 
 // Modify autonomous, driver, or pre-auton code below. src/main.cpp calls these.
 
-// Runs whatever is picked on the controller with LEFT / RIGHT (default: Skills). The list of match autons and
-// tuning tools, and when the arrows work, are in src/auton-select.cpp / include/auton-select.hpp.
-// Simulator: sh sim/run-sim.sh "<name>" ... picks by the same names (no name = Skills).
+// Pick the auton here: leave exactly ONE line uncommented, then build and upload.
+// Autons only run from field control / a competition switch, in the autonomous period.
+// Simulator: sh sim/run-sim.sh (no name) runs whatever is uncommented here.
 void runAutonomous() {
-  runSelectedRoutine();
+  // ---- Match autons ----
+  skillsAuton();          // Skills: 60s, starts on the left wall
+  // fourPinRedBottom();  // 4P Red Bottom: 15s
+  // fourPinBlueTop();    // 4P Blue Top: 15s
+  // fourPinRedLeft();    // 4P Red Left: 15s
+  // fourPinBlueRight();  // 4P Blue Right: 15s
+
+  // ---- Tuning tools (run until autonomous ends; what each does: the top of src/tuning.cpp) ----
+  // tuneOdomCheck();     // Odom Check: push by hand
+  // tuneImuScale();      // IMU Scale: spin 10 turns
+  // tuneFeedforward();   // Feedforward: needs 4ft clear front + back
+  // tuneDriveTest();     // Drive Test: 4ft straight
+  // tuneSpinTest();      // Spin Test: turns in place
+  // tuneCurveTest();     // Curve Test: 4ft forward, 3ft right
+  // tuneLiftTest();   // Lift Test: lift timing
+  // tuneLiftReadout();     // Lift Readout: lift limp, move it by hand, sensor on the controller
+  // tuneSensors();       // Sensors + MCL: start at the skills start
+  // tuneClawCam();       // Claw Cam: AI Vision in the claw, port 5
+  // tuneFieldCam();      // Field Cam: AI Vision on the chassis, port 21
+  // tuneVisionPickup();  // Vision Pickup: cup within 30in
+  // tuneSimCalibrate();  // Sim Calibrate: drive log for the simulator's fitter
 }
 
 // Controller sticks read -127 to 127; RW's driver functions take -100 to 100
@@ -22,9 +43,8 @@ void runDriver() {
 }
 
 void runPreAutonomous() {
-  // The controller screen and the auton selector first, so the controller shows "IMU CAL" while it calibrates
+  // The controller screen first
   pad::start();
-  selectorStart();
 
   // Calibrate the inertial sensor and wait for it (about 2 seconds). Keep the robot still.
   inertial_sensor.reset(true);

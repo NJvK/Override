@@ -1,7 +1,7 @@
 // =====================================================================
 //   AI VISION TUNING: "Claw Cam" (port 5) and "Field Cam" (port 21)
 // =====================================================================
-// Picked on the controller like any auton (src/auton-select.cpp). The robot doesn't drive. Everything is on the
+// Picked like any auton (uncomment it in runAutonomous(), src/rw-user.cpp). The robot doesn't drive. Everything is on the
 // CONTROLLER screen; the PROS terminal gets one summary line a second. A = auto white balance for the light it's in
 // (PROS has no brightness / exposure setting for this sensor: white balance is the closest thing). It also runs by
 // itself at the start. Runs until autonomous ends.
@@ -33,7 +33,6 @@
 //           it 0. "2+" = more than one cup in view (the autos would skip), "--" = no cup this frame (average kept).
 // =====================================================================
 #include "auton-core.hpp"
-#include "auton-select.hpp"
 #include "pad.hpp"
 #include "robot.hpp"
 

@@ -68,7 +68,7 @@ void usage() {
     "Usage: sh sim/run-sim.sh [auton name] [options]\n"
     "  --list                 List the autons added with addAuton()\n"
     "  --start X,Y,HEADING    Where the robot starts (field-centered inches, compass degrees)\n"
-    "  --time SECONDS         Stop after this long (default 15, use 60 for skills)\n"
+    "  --time SECONDS         Stop after this long (default 15; Skills sets 60 itself)\n"
     "  --ideal                No wheel slip, IMU error, or sensor noise\n"
     "  --walls                Empty field (no Override goals, loaders, or stacks)\n"
     "  --size INCHES          Robot size for wall collisions (default 15)\n"
@@ -91,8 +91,8 @@ Options parse(int argc, char** argv) {
       return argv[++i];
     };
     if (arg == "--list") opt.list = true;
-    else if (arg == "--start") { if (!parseStart(next("--start"), opt.world)) { std::fprintf(stderr, "--start needs X,Y,HEADING\n"); std::exit(1); } }
-    else if (arg == "--time") opt.world.time_limit_s = std::atof(next("--time"));
+    else if (arg == "--start") { if (!parseStart(next("--start"), opt.world)) { std::fprintf(stderr, "--start needs X,Y,HEADING\n"); std::exit(1); } opt.world.start_given = true; }
+    else if (arg == "--time") { opt.world.time_limit_s = std::atof(next("--time")); opt.world.time_given = true; }
     else if (arg == "--ideal") opt.world.realistic = false;
     else if (arg == "--walls") opt.world.override_field = false;
     else if (arg == "--size") opt.robot_size = std::atof(next("--size"));

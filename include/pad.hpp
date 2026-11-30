@@ -2,7 +2,7 @@
 // =====================================================================
 //   CONTROLLER SCREEN (src/pad.cpp)
 // =====================================================================
-// The controller's 3 lines of 19 characters, written by ONE task, so the auton selector, the autons, the tuning
+// The controller's 3 lines of 19 characters, written by ONE task, so the autons, the tuning
 // tools and the driver readouts never fight over it. Anyone sets a line with pad::line(); the task sends the lines
 // that changed, one every 55 ms (the controller drops prints that come faster than every 50 ms), and re-sends all
 // three every 2 s in case the controller reconnected. Rumbles go through the same task.
