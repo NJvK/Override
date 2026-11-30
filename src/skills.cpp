@@ -102,7 +102,8 @@ constexpr double SK_LOADER_PIN_X = -FP_FIELD_HALF + SK_LOADER_DEPTH / 2.0;   // 
 // How deep it drives in. The claw sticks out FP_CLAW_TIP_FORWARD (10.5") from the center and the loader is only 4" deep,
 // so the claw's tips reach the wall behind the loader with the flex wheels about on the pin: the drive aims the claw's
 // tips at the wall, and whatever stops the robot first (the loader or the wall) ends the move.
-constexpr double SK_LOADER_EXTRA = 2.5;                      // + = aims this much deeper still ("go an extra 2 inches into the matchloader")
+constexpr double SK_LOADER_EXTRA = 1.0;                      // + = aims this much deeper still ("go an extra 2 inches into the matchloader";
+                                                             // 2026-11-29: 2.5 -> 1, "1.5 in less into the matchloading container")
 constexpr double SK_LOADER_GRAB_X = -FP_FIELD_HALF + FP_CLAW_TIP_FORWARD - SK_LOADER_EXTRA;   // -62.25: robot center when loading
 constexpr double SK_LOADER_RUN_IN = 16.0;                    // inches of dead-straight drive along the line into the loader if it ever
                                                              // comes in from further out than the turn spot (it doesn't on this route)
@@ -116,7 +117,7 @@ constexpr double SK_LOADER_BACK_OUT = 11.0;                  // straight back ou
 constexpr double SK_LOADER_CLAW_ON_DIST = 14.0;              // claw starts spinning closed this far before the loader
 constexpr double SK_LOADER_CARRY_DEG = 40.0;                 // lift height it carries a matchload to goal A at (2026-11-29: was 20,
                                                              // "move the lift up after grabbing the pin about 20 more")
-constexpr double SK_LOADER_CARRY_B_DEG = 50.0;               // ...and to goal B (2026-11-29: "lift up the lift 30 degrees once the claw
+constexpr double SK_LOADER_CARRY_B_DEG = SK_LOADER_CARRY_DEG;   // (2026-11-29: as goal A's, was 50)               // ...and to goal B (2026-11-29: "lift up the lift 30 degrees once the claw
                                                              // has the pin" on goal B's matchload: 20 + 30)
 // Where it turns between the loader line and the goal lines: straight out from the loader
 constexpr double SK_TURN_X = SK_LOADER_GRAB_X + SK_LOADER_BACK_OUT;   // -51.25
@@ -124,7 +125,17 @@ constexpr double SK_TURN_Y = SK_LOADER_Y;
 // Coming back from a goal it backs to a spot this far ABOVE the loader line and turns there. It's backing toward the
 // bottom wall, and a robot that brakes a little late ends up past the spot: this way that puts it on the line, not
 // 2" below it with a back corner in the wall when it turns. The drive into the loader takes up what's left.
-constexpr double SK_TURN_ABOVE_LINE = 1.5;
+constexpr double SK_TURN_ABOVE_LINE = 3.0;
+// Coming in to the loader, it turns to face it this much further out than SK_TURN_X (2026-11-29: "have the robot
+// further away from the matchloading container" lining up for the pickup)
+constexpr double SK_LOADER_APPROACH_FURTHER = 4.0;
+// Leaving the loader, it backs out to a spot this far ABOVE the loader line before it turns to face the goal
+// (2026-11-29: after the fourth pin "the robot runs into the wall and gets stuck": turning on the line itself swings a
+// back corner (11.85" from the center) into the bottom wall, 0.9" into it in the sim. Now 3" up and 4" further out (a
+// gentle climb backing out), and coming in it turns 3" above the line (SK_TURN_ABOVE_LINE, was 1.5): every turn at the
+// loader 1.3"+ clear of the bottom wall in the sim)
+constexpr double SK_LOADER_EXIT_UP = 3.0;
+constexpr double SK_LOADER_EXIT_FURTHER = 4.0;   // ...and this much further out than SK_TURN_X (a longer, gentler climb)
 // The turn there can't be on the loader line itself: halfway through it a back corner (11.85" from the center) points
 // straight at the bottom wall, and at the line's -59 it would hit the wall. So it ends 1.5" above the line, and the
 // drive in has to come down 1.5". That used to be: turn to 270 (stopping up to 3 deg short, nose a little ABOVE the
@@ -136,7 +147,7 @@ constexpr double SK_LOADER_SPIN_MAX_OFF = 20.0;              // never points mor
 // The claw camera lines the claw up on the loader's cup on the way in (up to 3" sideways, only when it sees exactly one
 // cup near the spot). ON: the left turn the user saw on 2026-11-25 was on a plain floor with no loader or cups, so the
 // camera had nothing to correct on; that turn was the S-curve (fixed above). false = odometry only into the loader.
-constexpr bool SK_LOADER_CAMERA = true;
+constexpr bool SK_LOADER_CAMERA = true;   // (2026-11-29: off for a while, then the cameras back on)
 // "Stalled against the loader the robot is square to the wall, so its heading IS 270": that was the idea, and
 // odometry's heading used to be set to 270 at the loader every trip. OFF now. Only the claw's tips (7" apart) touch
 // anything there, which doesn't square a robot, and the video run met the loader at an angle: calling that 270 turned
@@ -201,10 +212,10 @@ constexpr double SK_PRELOAD_IN_SPEED = 30.0;       // in/s on the straight run
 constexpr double SK_PRELOAD_PUSH_IN = 0.0;         // drives on this far past where goal A should be, until the goal stops it
                                                    // (2026-11-29: 3 -> 0, as P1: stops with the claw on its spot)
 // --- Preload -> P1: straight back off the goal, a short swing of the nose, then one forward curve through the pin ---
-constexpr double SK_PRELOAD_BACK_STRAIGHT = 12.0;   // dead straight first, until the claw's tips are clear of the goal (at 5" the
+constexpr double SK_PRELOAD_BACK_STRAIGHT = 14.0;   // dead straight first, until the claw's tips are clear of the goal (at 5" the
                                                    // claw's side caught the goal as the nose swung)
-constexpr double SK_PRELOAD_BACK_ARC = 14.0;        // then this many inches with the nose swinging...
-constexpr double SK_PRELOAD_BACK_SWING = 70.0;     // ...this many degrees (- = anticlockwise, + = clockwise)
+constexpr double SK_PRELOAD_BACK_ARC = 0.0;        // then this many inches with the nose swinging...
+constexpr double SK_PRELOAD_BACK_SWING = 0.0;     // ...this many degrees (- = anticlockwise, + = clockwise)
                                                    // (2026-11-29, preload at 152: straight back off the goal points up-left,
                                                    // into the left wall (the corner hit it and the back-off stalled 2 s). So
                                                    // 6" straight, then a 16" arc swinging the nose 80 clockwise, which swings
@@ -220,6 +231,13 @@ constexpr double SK_PRELOAD_BACK_SWING = 70.0;     // ...this many degrees (- = 
                                                    // 5", its tips still round the goal). Now 12" dead straight off the goal
                                                    // first, flipper and claw left alone until then, then 14" swinging 70:
                                                    // wall 5.5", goal A 2.9" clear on the way to P1 in the sim.
+                                                   // Then (2026-11-29) "back up about 6 in, go directly to the first pin, not
+                                                   // in a curve": no swing (arc 0, swing 0), straight back, turn in place to
+                                                   // face P1, dead straight in (SK_P1_APPROACH_TURN 0, no via). P1 and goal A
+                                                   // are on one line across the field, so 6" back leaves the robot beside
+                                                   // goal A: turning there and the line to P1 ran 3.1" into goal A's base in
+                                                   // the sim (10": 1.4" in, 14": 0.1" clear). 16": 0.8" clear of goal A,
+                                                   // 2.8" from the left wall, P1 at 124.
 constexpr double SK_PIN_LEAD_IN = 4.0;             // inches of straight run into P1 (the cameras get a steady look at it)
                                                    // (was 7: in the sim it was still turning at P1, 128 deg against 122; 12 = 121.
                                                    // The 2026-11-28 field run grabbed P1 offset. 2026-11-29: 4, with P1 at 107
@@ -229,11 +247,23 @@ constexpr double SK_PIN_LEAD_IN = 4.0;             // inches of straight run int
 // false = one curve that comes onto P1 at SK_P1_HEADING. (A straight line at 107 would start beside goal A and the
 // robot's side would hit it.)
 constexpr bool SK_P1_STRAIGHT = true;
-constexpr double SK_P1_APPROACH_TURN = -10.0;      // the angle onto P1 vs the straight line from the back-off (- = counter-
-                                                   // clockwise; 2026-11-29 "turn 10 degrees counterclockwise")
+constexpr double SK_P1_APPROACH_TURN = 0.0;      // the angle onto P1 vs the straight line from the back-off (- = counter-
+                                                   // clockwise; 2026-11-29 -10, then "20 more counterclockwise": -30)
+constexpr double SK_P1_AIM_TURN = -1.0;            // after backing off: the turn to face P1 aims this much past straight at
+                                                   // it (- = counterclockwise), then dead straight on that heading (2026-11-29
+                                                   // "turn it 10 degrees counterclockwise" to line the claw up with P1). A
+                                                   // field correction: in the sim, which is exact, the claw ends beside P1.
+                                                   // (Then "turn it 7 degrees clockwise": -10 + 7 = -3. Then "2 counterclockwise": -5. Then
+                                                   // "4 clockwise": -1.)
 constexpr double SK_P1_CLAW_CLOSE_EARLY_IN = 1.5;   // the claw starts closing this far before it stops at P1 (2026-11-29:
                                                    // "close the claw 1.5 in earlier"; 0 = once stopped)
-constexpr double SK_P1_APPROACH_LEAD_IN = 10.0;    // with a turn: the last this-many inches into P1 are straight on that angle
+constexpr double SK_P1_APPROACH_LEAD_IN = 0.0;     // with a turn: the last this-many inches into P1 are straight on that angle
+                                                   // (2026-11-29: 0 with the via spot at -30: a straight run in on that line
+                                                   // starts beside goal A and the robot's side hits its base)
+constexpr bool SK_P1_VIA = true;                   // by way of the spot below on the way to P1 (2026-11-29, for the -30
+                                                   // turn: up and right of P1, clear of goal A, then one tight turn onto P1;
+                                                   // it comes onto P1 at 112 in the sim, goal A's base 1.5" clear)
+constexpr double SK_P1_VIA_X = -25.0, SK_P1_VIA_Y = -8.0;
 constexpr double SK_P1_HEADING = 107.0;            // through P1 (from the upper left) (2026-11-29: was 122, "turn more
                                                    // counterclockwise by about 15")
 constexpr double SK_P1_SCORE_HEADING = 288.0;      // P1 onto goal A (from the lower right, round a loop). Backing straight out
@@ -264,8 +294,8 @@ constexpr double SK_P1_LOOP_TANGENT = 6.0;         // how wide that loop swings 
 constexpr double SK_P1_GOAL_LEAD_IN = 8.0;         // inches of straight run into goal A after the loop (FP_GOAL_LEAD_IN 6
                                                    // elsewhere). 2026-11-29: 4 -> 8, the drawn route's long straight run in
 // --- P1 -> P2: straight back, turn to face P2, straight through it, hook round onto goal A ---
-constexpr double SK_P2_SCORE_HEADING = 40.0;       // P2 onto goal A (from below, a little left) (2026-11-29: was 20,
-                                                   // "turn 20 degrees more clockwise")
+constexpr double SK_P2_SCORE_HEADING = 35.0;       // P2 onto goal A (from below, a little left) (2026-11-29: was 20,
+                                                   // "turn 20 degrees more clockwise" = 40, then "5 counterclockwise" = 35)
 constexpr double SK_P2_LEAD_OUT = 2.5;             // inches straight on after grabbing P2 before the hook
 constexpr double SK_P2_HOOK_TANGENT = 5.0;
 // --- Goals ---
@@ -277,7 +307,11 @@ constexpr double SK_GOAL_PUSH_IN = 2.5;            // every score: drives on thi
 constexpr double SK_LOAD_SCORE_TURN_MORE = 13.0;   // (goal B's matchloads)
 // Goal A's matchloads (2026-11-29: "when scoring the third and fourth pins make the robot turn 20 counterclockwise"):
 // 13 - 20 = 7 anticlockwise of straight at goal A
-constexpr double SK_LOAD_A_TURN_MORE = SK_LOAD_SCORE_TURN_MORE - 20.0;
+// (+ 8: the turn toward goal A now happens 4" further out and 3" higher, SK_LOADER_EXIT_..., where straight at goal A
+// points about 7-8 more anticlockwise: this keeps the third and fourth pins arriving where they did, about 0-2 and +4)
+constexpr double SK_LOAD_A_TURN_MORE = SK_LOAD_SCORE_TURN_MORE - 20.0 + 8.0;
+// ...and the second one onto goal A (the fourth pin) this much more clockwise (2026-11-29: "turn 4 degrees clockwise")
+constexpr double SK_LOAD_A2_TURN_EXTRA = 4.0;
 constexpr double SK_GOAL_BACK_SLOW_IN = 4.0;       // the first inches straight back off a goal are at SK_BACK_OUT_SPEED
 // Before it turns in place next to a goal it backs straight off until its center is this far from the goal's center.
 // The front corners swing 11.85" out from the center and a goal's base is 4" in radius: 15.85" is touching.
@@ -296,7 +330,8 @@ constexpr double SK_TURN_CLEAR_OF_GOAL = 17.3;
 constexpr bool SK_GOAL_B_REVERSE_TO_LOADER = true;
 // Backing from goal B to the loader stops this much short of the turn spot, on the same line, and the drive into the
 // loader is that much longer (2026-11-29: "after placing the first pin on the second goal move less back by about 10")
-constexpr double SK_GOAL_B_BACK_SHORTER = 10.0;
+constexpr double SK_GOAL_B_BACK_SHORTER = 0.0;   // (2026-11-29: was 10; then goal A as the reference: goal A's trips back
+                                                  // all the way to the turn spot)
 constexpr double SK_MOVE_END_SPEED = 0.0;          // in/s left at the end of a straight back-out, where it then turns in place.
                                                    // 0 = it slows right down onto the spot. (At 10 a drive that brakes less well
                                                    // than planned ran 4" past the turn spot, toward the wall, and then met the
@@ -377,7 +412,8 @@ constexpr double SK_MID_STACK_GRAB_EXTRA = 0.0, SK_MID_STACK_SCORE_EXTRA = 0.0;
 // (SK_PRELOAD_PUSH_IN). Was: straight at the center, 4" further in (-4), 3" push-in.
 // Then (2026-11-29, preload at 167) "ends up 3 inches to the robot's left and the middle of the robot ends up in the
 // middle": 4.5 -> 1.5, the robot 3" further to its left, so its middle comes onto the goal's.
-constexpr double SK_PRELOAD_EXTRA = -0.5;   // (2026-11-29: -1.5 -> -0.5, "1 inch less into the goal")
+constexpr double SK_PRELOAD_EXTRA = -1.5;   // (2026-11-29: -1.5 -> -0.5, "1 inch less into the goal"; then "drive more
+                                            // into the goal": -1.5)
 constexpr double SK_PRELOAD_SCORE_RIGHT = 1.5;
 constexpr double SK_P1_GRAB_EXTRA = -1.0, SK_P1_SCORE_EXTRA = -1.5;  // P1 grab: 1" further in (2026-11-29: -3 -> -1,
                                                                     // "don't go as far, 2 in less"; before: "move
@@ -395,8 +431,20 @@ constexpr double SK_P1_SCORE_RIGHT = 4.5;
 // time and adjust these the same way.)
 constexpr double SK_P2_GRAB_EXTRA = 0.5, SK_P2_SCORE_EXTRA = -4.5;   // (grab: 2026-11-29 0 -> +1.5, "1.5 in less forward",
                                                                     // then "move forward 1 in" = +0.5)
-constexpr double SK_P2_APPROACH_TURN = 10.0;       // the angle onto P2 vs the straight line from the back-off (+ = clockwise;
-                                                   // 2026-11-29 "move the robot clockwise by about 10")
+constexpr double SK_P2_APPROACH_TURN = 0.0;        // the angle onto P2 vs the straight line from the back-off (+ = clockwise;
+                                                   // 2026-11-29 "move the robot clockwise by about 10" = 10, then "turn the
+                                                   // robot 10 degrees counterclockwise" = 0: faces P2 and straight in)
+// P2: stopped with it in the claw, the claw closing, this long before the lift goes up (2026-11-29: "delay 300 ms in
+// between the claw closing and the lift lifting"; the other pins: SK_PIN_STOP_MIN_MS)
+constexpr int SK_P2_CLAW_TO_LIFT_MS = 300;
+// Into P2 slower (2026-11-29: "drive the drivetrain slower so that the pin and cup don't rotate"): this speed for this
+// long before it stops at the pin (the other pins: FP_PICKUP_SLOW_SPEED 15 in/s for SK_PIN_SLOW_MS)
+constexpr double SK_P2_SLOW_SPEED = 8.0;
+constexpr int SK_P2_SLOW_MS = 1000;
+constexpr double SK_P2_AIM_TURN = -5.0;            // the turn to face P2 aims this much past straight at it (- = counter-
+                                                   // clockwise), then dead straight on that heading, as P1 (2026-11-29: "turn
+                                                   // the robot 10 degrees counterclockwise" again). A field correction: in
+                                                   // the sim the claw ends beside P2. (Then "5 clockwise": -5.)
 constexpr double SK_P2_APPROACH_LEAD_IN = 10.0;    // with a turn: the last this-many inches into P2 are straight on that angle   // (score: 2026-11-29 -1.5 -> -4.5, "3 in more")
 constexpr double SK_P2_SCORE_RIGHT = 4.5;
 constexpr double SK_P2_PUSH_IN = 0.0;
@@ -411,9 +459,13 @@ constexpr double SK_LOAD_SCORE_LIFT_MORE = 40.0;   // (goal A)
 // Goal B, from a photo of where the robot really stopped on its first goal B matchload (2026-11-29, with goal A's
 // numbers): the goal was about 3.5" to the robot's LEFT of the pin and 3.5" further forward. So: 4.5 - 3.5 = 1" right,
 // -1.5 - 3.5 = 5" further in. And "move the lift higher by 40": 40 + 40 = 80 above the stack height.
-constexpr double SK_GOAL_B_SCORE_EXTRA = -5.0;    // matchloads onto goal B (was -2, then -1.5)
-constexpr double SK_GOAL_B_SCORE_RIGHT = 1.0;
-constexpr double SK_GOAL_B_SCORE_LIFT_MORE = 80.0;
+// 2026-11-29: "use the first stack as a reference for doing the second": goal B's matchloads now use goal A's numbers
+// (they were their own, from the goal B photo: 5" further in, 1" right, lift +80, carry 50, 13 clockwise turn, backing 10"
+// short). If goal B misses, these are where to give it its own numbers again.
+constexpr double SK_GOAL_B_SCORE_EXTRA = SK_LOAD_A_SCORE_EXTRA;       // (was -5)
+constexpr double SK_GOAL_B_SCORE_RIGHT = SK_LOAD_SCORE_RIGHT;         // (was 1)
+constexpr double SK_GOAL_B_SCORE_LIFT_MORE = SK_LOAD_SCORE_LIFT_MORE; // (was 80)
+constexpr double SK_GOAL_B_TURN_MORE = SK_LOAD_SCORE_TURN_MORE - 20.0; // goal A's -7 (was SK_LOAD_SCORE_TURN_MORE, 13)
 // The angle onto goal B for its FIRST matchload (2026-11-29: "angled like the preload scoring", the preload's
 // SK_PRELOAD_HEADING onto goal A): from above, pointing down and a little right. -1 = straight at it from the loader's
 // turn spot (+ SK_LOAD_SCORE_TURN_MORE), as goal A's matchloads. The rest of goal B's matchloads always go straight
@@ -627,7 +679,8 @@ bool loaderToGoal(double goalX, double goalY, int tagId, int thingsAfter, double
     {
         // Back to the turn spot itself (not just 8" back the way it happens to point), so every trip turns at the same
         // place on the loader line
-        Curve curve = makeCurve({hereNode(), node(SK_TURN_X, SK_TURN_Y, SK_LOADER_HEADING)}, true, FP_MAX_SPEED, SK_MOVE_END_SPEED);
+        Curve curve = makeCurve({hereNode(), node(SK_TURN_X + SK_LOADER_EXIT_FURTHER, SK_TURN_Y + SK_LOADER_EXIT_UP, SK_LOADER_HEADING)}, true, FP_MAX_SPEED,
+                                SK_MOVE_END_SPEED);
         MoveOptions options;
         if (follow(curve, options) == MoveEnd::timeUp) return false;
     }
@@ -670,7 +723,7 @@ bool backDownToLoader(double shorterBy = 0.0) {
     Node start = hereNode();
     Node slow = along(start, -SK_GOAL_BACK_SLOW_IN);
     slow.speed = SK_BACK_OUT_SPEED;
-    double spotX = SK_TURN_X, spotY = SK_TURN_Y + SK_TURN_ABOVE_LINE;
+    double spotX = SK_TURN_X + SK_LOADER_APPROACH_FURTHER, spotY = SK_TURN_Y + SK_TURN_ABOVE_LINE;
     if (shorterBy > 0.0) {
         // Stops backing this much sooner, on the same line (and drives the extra into the loader instead)
         const double dx = start.x - spotX, dy = start.y - spotY, len = std::hypot(dx, dy);
@@ -1056,14 +1109,25 @@ void runSkills() {
             // SK_P1_APPROACH_LEAD_IN before the pin on that angle and runs straight in from there.
             const Node from = hereNode();
             const double approach = headingFromTo(from.x, from.y, SK_P1_X, SK_P1_Y) + SK_P1_APPROACH_TURN;
-            const Node grab = clawOn(SK_P1_X, SK_P1_Y, approach, FP_CLAW_REACH + SK_P1_GRAB_EXTRA);
+            Node grab = clawOn(SK_P1_X, SK_P1_Y, approach, FP_CLAW_REACH + SK_P1_GRAB_EXTRA);
             Node leadIn = along(grab, -SK_P1_APPROACH_LEAD_IN);
             const bool turned = SK_P1_APPROACH_TURN != 0.0;
-            if (!spinTo(turned ? headingTo(leadIn.x, leadIn.y) : approach)) return;
+            // (SK_P1_VIA: by way of a spot up and right of P1, clear of goal A, for a steep turn onto P1)
+            const bool via = SK_P1_VIA && turned;
+            const double firstX = via ? SK_P1_VIA_X : leadIn.x, firstY = via ? SK_P1_VIA_Y : leadIn.y;
+            // (SK_P1_AIM_TURN: the turn in place aims this much past straight at P1, and it drives dead straight on
+            // along that heading, as far as the grab spot is: a field correction, the claw met P1 off to one side)
+            const double aim = turned ? 0.0 : SK_P1_AIM_TURN;
+            if (!spinTo(turned ? headingTo(firstX, firstY) : approach + aim)) return;
             const Node here = hereNode();
+            if (aim != 0.0) {
+                const double dist = std::hypot(grab.x - here.x, grab.y - here.y), h = (approach + aim) * FP_PI / 180.0;
+                grab = node(here.x + dist * std::sin(h), here.y + dist * std::cos(h), approach + aim);
+            }
             // After the pickup (the turn to SK_P1_HEADING_AFTER_GRAB skips the lead-out node): the drawn route
             nodes = {here};
-            if (turned) nodes.push_back(leadIn);
+            if (via) nodes.push_back(node(SK_P1_VIA_X, SK_P1_VIA_Y, headingFromTo(SK_P1_VIA_X, SK_P1_VIA_Y, leadIn.x, leadIn.y)));
+            if (turned && SK_P1_APPROACH_LEAD_IN > 0.0) nodes.push_back(leadIn);
             nodes.insert(nodes.end(), {
                 node(grab.x, grab.y, grab.heading, 0, 0, FP_GRAB_SPEED),
                 along(grab, FP_PIN_LEAD_OUT),
@@ -1072,7 +1136,7 @@ void runSkills() {
                 along(p1Score, -SK_P1_GOAL_LEAD_IN),
                 p1Score,
             });
-            pinNode = turned ? 2 : 1;
+            pinNode = 1 + (via ? 1 : 0) + (turned && SK_P1_APPROACH_LEAD_IN > 0.0 ? 1 : 0);
             double turn = std::fmod(SK_P1_HEADING_AFTER_GRAB - grab.heading + 540.0, 360.0) - 180.0;
             if (turn == 0.0) turn = 0.01;   // (0 = no turn, and the lead-out node wouldn't be skipped)
             p1TurnAfter = turn;
@@ -1104,11 +1168,17 @@ void runSkills() {
         // that angle and runs straight in from there (as P1).
         const Node from = hereNode();
         const double approach = headingFromTo(from.x, from.y, SK_P2_X, SK_P2_Y) + SK_P2_APPROACH_TURN;
-        const Node p2Pose = clawOn(SK_P2_X, SK_P2_Y, approach, FP_CLAW_REACH + SK_P2_GRAB_EXTRA);
+        Node p2Pose = clawOn(SK_P2_X, SK_P2_Y, approach, FP_CLAW_REACH + SK_P2_GRAB_EXTRA);
         const Node leadIn = along(p2Pose, -SK_P2_APPROACH_LEAD_IN);
         const bool turned = SK_P2_APPROACH_TURN != 0.0;
-        if (!spinTo(turned ? headingTo(leadIn.x, leadIn.y) : approach)) return;
+        // (SK_P2_AIM_TURN: as P1's SK_P1_AIM_TURN, the turn aims past straight at P2 and it drives dead straight on)
+        const double aim = turned ? 0.0 : SK_P2_AIM_TURN;
+        if (!spinTo(turned ? headingTo(leadIn.x, leadIn.y) : approach + aim)) return;
         Node here = hereNode();
+        if (aim != 0.0) {
+            const double dist = std::hypot(p2Pose.x - here.x, p2Pose.y - here.y), h = (approach + aim) * FP_PI / 180.0;
+            p2Pose = node(here.x + dist * std::sin(h), here.y + dist * std::cos(h), approach + aim);
+        }
         std::vector<Node> nodes = {here};
         if (turned) nodes.push_back(leadIn);
         nodes.insert(nodes.end(), {
@@ -1120,7 +1190,9 @@ void runSkills() {
         ScorePlan plan = planFor(SK_GOAL_A_X, SK_GOAL_A_Y, SK_GOAL_A_TAG, onGoalA + 1);
         plan.liftMore = SK_P2_SCORE_LIFT_MORE;   // (as P1)
         plan.pushIn = SK_P2_PUSH_IN;             // (as P1: the claw stops on its spot, no push-in past it)
-        if (!pickUpAndScoreWith(nodes, turned ? 2 : 1, SK_P2_X, SK_P2_Y, -48.0, -48.0, SK_PIN_SLOW_MS, plan)) return;
+        plan.pinStopMinMs = SK_P2_CLAW_TO_LIFT_MS;   // the claw closes, then this long before the lift goes up
+        plan.pinSlowSpeed = SK_P2_SLOW_SPEED;          // slower into P2
+        if (!pickUpAndScoreWith(nodes, turned ? 2 : 1, SK_P2_X, SK_P2_Y, -48.0, -48.0, SK_P2_SLOW_MS, plan)) return;
         onGoalA++;
     }
 
@@ -1137,25 +1209,13 @@ void runSkills() {
         loaderCarryDeg = SK_LOADER_CARRY_DEG;
         if (!backDownToLoader()) return;
         if (!loaderToGoal(SK_GOAL_A_X, SK_GOAL_A_Y, SK_GOAL_A_TAG, onGoalA + 1, SK_LOAD_A_SCORE_EXTRA, SK_LOAD_SCORE_RIGHT,
-                          SK_LOAD_SCORE_LIFT_MORE, SK_LOAD_A_TURN_MORE)) return;
+                          SK_LOAD_SCORE_LIFT_MORE, SK_LOAD_A_TURN_MORE + (i == 1 ? SK_LOAD_A2_TURN_EXTRA : 0.0))) return;
         onGoalA++;
         tripTook(elapsed() - t0, simTrip);
     }
 
-    // ===== PART TEST (2026-11-29): the toggle, the preload, P1, P2 and goal A's two matchloads run (goal A full: 5).
-    // Everything to do with goal B, and the rest of the route after it, is commented out below. To run the whole route
-    // again, delete this return, this note, the (void) lines, and the opening comment mark below it and the closing one
-    // at the end of runSkills ("end of the PRELOAD TEST comment-out"); and loop SK_GOAL_B_LOADS times in goal B's loop
-    // (partTestLoadsB). =====
-    note("goal A test: stopped");
-    (void)onGoalB;
-    (void)atGoalB;
-    return;
-    /*
     // ---------------- 7. Matchloader -> goal B ----------------
-    // (PART TEST, 2026-11-29: only the first two goal B matchloads for now. To run them all: SK_GOAL_B_LOADS here again.)
-    constexpr int partTestLoadsB = 2;
-    for (int i = 0; i < partTestLoadsB && !outOfTime; i++) {
+    for (int i = 0; i < SK_GOAL_B_LOADS && !outOfTime; i++) {
         const int simTrip = SK_SIM_TRIP_MS + SK_SIM_TRIP_PER_SPOT_MS * onGoalB;
         if (!roomFor(simTrip + SK_SIM_END_FROM_B_MS)) {
             outOfTime = true;
@@ -1165,7 +1225,7 @@ void runSkills() {
         loaderCarryDeg = SK_LOADER_CARRY_B_DEG;
         if (!(atGoalB ? goalBToLoader() : backDownToLoader())) return;
         if (!loaderToGoal(SK_GOAL_B_X, SK_GOAL_B_Y, SK_GOAL_B_TAG, onGoalB + 1, SK_GOAL_B_SCORE_EXTRA, SK_GOAL_B_SCORE_RIGHT,
-                          SK_GOAL_B_SCORE_LIFT_MORE, SK_LOAD_SCORE_TURN_MORE,
+                          SK_GOAL_B_SCORE_LIFT_MORE, SK_GOAL_B_TURN_MORE,
                           onGoalB == 0 ? SK_GOAL_B_APPROACH_HEADING : -1.0)) return;
         onGoalB++;
         atGoalB = true;
@@ -1191,7 +1251,6 @@ void runSkills() {
     liftCoast();
     std::snprintf(counts, sizeof(counts), "done A%d B%d parked", onGoalA, onGoalB);
     note(counts);
-    */   // end of the PRELOAD TEST comment-out
 }
 
 }  // namespace

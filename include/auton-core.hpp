@@ -220,6 +220,8 @@ inline constexpr double FP_RESET_MAX_JUMP = 4.0;        // inches: a reset that 
 // so a camera only corrects when it is really close (FP_AIM_MAX_DIST / FP_FIELD_PIN_MAX_DIST) and sees exactly ONE cup
 // near the spot (FP_PIN_WINDOW_IN). None, or two that disagree (FP_AIM_SAME_IN) = it isn't sure: that frame is ignored.
 // On the way into a pickup the claw camera is asked first (only with the claw open); if it has nothing, the field camera.
+// 2026-11-29: the cameras were off for a while ("doesn't use the vision sensors"), then back ON ("turn back on the
+// cameras ... make the robot do the same thing every time"), with the agreement check below (FP_AIM_AGREE_...).
 inline constexpr bool FP_USE_PIN_VISION = true;
 inline constexpr int FP_PIN_CAM_PORT = AI_VISION_PORT;   // the claw camera (include/robot.hpp)
 // The model's class ids for a cup (the sensor doesn't report class names). Claw Cam 2026-11-23: cup = 4 (pins = 2 / 3,
@@ -316,6 +318,12 @@ inline constexpr double FP_FIELD_PIN_MAX_DIST = 20.0;   // field camera: starts 
 inline constexpr double FP_AIM_MIN_DIST = 5.0;          // stops updating this close (the cup is under the camera's view)
 inline constexpr double FP_AIM_SMOOTH = 0.35;           // 0-1: how fast the nudge follows the camera (lower = smoother)
 inline constexpr int FP_AIM_PERIOD_MS = 30;
+// Agreement check (2026-11-29, "do the same thing every time"): a camera only moves the path once its last
+// FP_AIM_AGREE_COUNT sightings (of this one thing) agree within FP_AIM_AGREE_IN, and then by their middle value. One odd
+// frame (a reflection, a pin at a bad angle, something behind the field) used to move it on its own, and those differ
+// every run. Never three that agree = it drives the planned route, the same every time.
+inline constexpr int FP_AIM_AGREE_COUNT = 3;
+inline constexpr double FP_AIM_AGREE_IN = 1.5;
 
 // =====================================================================
 //   SMALL MATH
@@ -559,6 +567,8 @@ struct ScorePlan {
     double pinTurnAfter = 0;
     // With stopAtPin: the claw starts closing this many inches before the robot stops at the pin (0 = once stopped)
     double pinCloseEarlyIn = 0;
+    // With stopAtPin: the speed into the pin over the pickup slowdown (0 = FP_PICKUP_SLOW_SPEED)
+    double pinSlowSpeed = 0;
 };
 // Stopped at a goal: lets go as described above, with a distance-sensor reset while it stands there (FP_RESET_AT_GOALS).
 // The scoring functions call it themselves; a route that drives into a goal its own way calls it too. false = time up.

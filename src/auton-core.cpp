@@ -352,6 +352,10 @@ uint32_t fpAimLastMs = 0;
 int fpAimTagId = -1;         // goal tag aiming: the tag it's looking for (-1 = any)
 double fpAimWindow = 0.0;    // this aim only trusts a sighting within this many inches sideways (0 = the usual window)
 int fpAimSightings = 0;      // camera frames that found it during this aim (for the terminal log)
+double fpAimRecent[FP_AIM_AGREE_COUNT] = {};   // the last few sightings (sideways inches), for the agreement check
+int fpAimRecentN = 0, fpAimRecentAt = 0;
+int fpAimUsed = 0;           // sightings that agreed and moved the path
+int fpAimDisagreed = 0;      // ...and ones that didn't agree (the path wasn't moved)
 /// Pixels of focal length: how far off-center something looks = FOCAL * tan(its angle)
 const double FP_CAM_FOCAL_PX = (FP_CAM_WIDTH_PX / 2.0) / std::tan(rad(FP_CAM_FOV_DEG / 2.0));
 uint32_t fpAimSeenMs = 0;    // when a camera last found what's being aimed at
@@ -512,6 +516,22 @@ bool aimWith(Cam cam) {
     if (!cameraSighting(cam, fpAimKind, then, spot, expected, dist, sideways)) return false;
     fpAimSightings++;
     fpAimSeenMs = pros::millis();
+    // Agreement check: the last FP_AIM_AGREE_COUNT sightings must agree before the path is moved, by their middle one
+    fpAimRecent[fpAimRecentAt] = sideways;
+    fpAimRecentAt = (fpAimRecentAt + 1) % FP_AIM_AGREE_COUNT;
+    if (fpAimRecentN < FP_AIM_AGREE_COUNT) fpAimRecentN++;
+    if (fpAimRecentN < FP_AIM_AGREE_COUNT) return true;
+    {
+        double sorted[FP_AIM_AGREE_COUNT];
+        for (int i = 0; i < FP_AIM_AGREE_COUNT; i++) sorted[i] = fpAimRecent[i];
+        std::sort(sorted, sorted + FP_AIM_AGREE_COUNT);
+        if (sorted[FP_AIM_AGREE_COUNT - 1] - sorted[0] > FP_AIM_AGREE_IN) {
+            fpAimDisagreed++;
+            return true;   // they don't agree: the path isn't moved this time
+        }
+        sideways = sorted[FP_AIM_AGREE_COUNT / 2];
+    }
+    fpAimUsed++;
 
     // The thing is `sideways` inches to the right of where it should be, looking from the camera: the curve is moved
     // that way, ACROSS the line of sight (not along the robot's own side: in a curve those two aren't the same)
@@ -566,6 +586,10 @@ void aimAt(AimKind kind, double routeX, double routeY, int tagId, double windowI
     fpAimLastMs = 0;
     fpAimTagId = tagId;
     fpAimSightings = 0;
+    fpAimRecentN = 0;
+    fpAimRecentAt = 0;
+    fpAimUsed = 0;
+    fpAimDisagreed = 0;
     // Carrying a pin's nudge on into a goal approach: never more than a goal's own nudge is allowed to be
     const double size = std::hypot(fpAimShift.x, fpAimShift.y);
     if (kind == AimKind::goalTag && size > FP_GOAL_MAX_SHIFT) {
@@ -575,13 +599,15 @@ void aimAt(AimKind kind, double routeX, double routeY, int tagId, double windowI
 }
 void aimStop() {
     if (fpAimKind == AimKind::pin) {
-        std::printf("%s %5.2f s  pin camera: seen %d times, curve moved %.1f in (x %+.1f  y %+.1f)\n", fpRouteName,
-                    elapsed() / 1000.0, fpAimSightings, std::hypot(fpAimShift.x, fpAimShift.y), fpAimShift.x, fpAimShift.y);
+        std::printf("%s %5.2f s  pin camera: seen %d times (%d agreed, %d didn't), curve moved %.1f in (x %+.1f  y %+.1f)\n",
+                    fpRouteName, elapsed() / 1000.0, fpAimSightings, fpAimUsed, fpAimDisagreed, std::hypot(fpAimShift.x, fpAimShift.y),
+                    fpAimShift.x, fpAimShift.y);
     }
     if (fpAimKind == AimKind::goalTag) {
         if (fpAimSightings > 0) {
-            std::printf("%s %5.2f s  goal tag: seen %d times, approach moved %.1f in (x %+.1f  y %+.1f)\n", fpRouteName,
-                        elapsed() / 1000.0, fpAimSightings, std::hypot(fpAimShift.x, fpAimShift.y), fpAimShift.x, fpAimShift.y);
+            std::printf("%s %5.2f s  goal tag: seen %d times (%d agreed, %d didn't), approach moved %.1f in (x %+.1f  y %+.1f)\n",
+                        fpRouteName, elapsed() / 1000.0, fpAimSightings, fpAimUsed, fpAimDisagreed,
+                        std::hypot(fpAimShift.x, fpAimShift.y), fpAimShift.x, fpAimShift.y);
         } else {
             std::printf("%s %5.2f s  goal tag: never seen (drove the odometry route)\n", fpRouteName, elapsed() / 1000.0);
         }
@@ -1370,7 +1396,7 @@ bool runScore(std::vector<Node> nodes, const PinPlan* pin, const ScorePlan& plan
         std::vector<Node> toPin(nodes.begin(), nodes.begin() + pin->node + 1);
         Curve curve = makeCurve(toPin, false, FP_MAX_SPEED, 0.0);
         const double grabAt = curve.length();
-        addSlowdown(curve, grabAt, pin->slowMs, FP_PICKUP_SLOW_SPEED);
+        addSlowdown(curve, grabAt, pin->slowMs, plan.pinSlowSpeed > 0.0 ? plan.pinSlowSpeed : FP_PICKUP_SLOW_SPEED);
         aimAt(AimKind::pin, pin->x, pin->y);
         MoveOptions options;
         options.tick = [&](double done, double left) {
