@@ -10,6 +10,20 @@
 #include <cmath>
 #include <cstdint>
 
+// Controller reads that never pass an error on. While another task is using the controller (the controller screen
+// task writes to it every ~55 ms, src/pad.cpp) or the radio drops a packet, PROS returns PROS_ERR (2147483647)
+// instead of the reading: that looks like "stick all the way over" and "button pressed". These count a failed read as
+// nothing (a stick keeps its last good value, so driving doesn't stutter). Use them for every controller read.
+inline int stickSafe(pros::Controller& c, pros::controller_analog_e_t axis) {
+    static int last[4] = {};   // the last good reading of each stick axis (only the master controller is used)
+    const int32_t v = c.get_analog(axis);
+    if (v == PROS_ERR || v > 127 || v < -127) return last[axis];
+    last[axis] = static_cast<int>(v);
+    return static_cast<int>(v);
+}
+inline bool heldSafe(pros::Controller& c, pros::controller_digital_e_t button) { return c.get_digital(button) == 1; }
+inline bool pressedSafe(pros::Controller& c, pros::controller_digital_e_t button) { return c.get_digital_new_press(button) == 1; }
+
 // Devices (ports are set in main.cpp; the drive, IMU and tracking wheels are in src/rw-config.cpp)
 // (chassis is declared in rw-chassis.hpp)
 extern pros::Motor claw;
@@ -58,6 +72,11 @@ constexpr double LIFT_ZERO_STALL_SPEED = 20.0;  // degrees/second: slower than t
 constexpr int LIFT_ZERO_GRACE_MS = 150;         // wait this long after starting the push before checking
 constexpr int LIFT_ZERO_STALL_MS = 200;         // must stay stopped this long before it zeroes
 // =====================================================================
+
+// The flipper is switched off whenever the lift is at or above this height (its max), in the autons and in driver
+// control. 340 = just under the skills start's lift-up (SK_TOGGLE_LIFT_DEG 350). To set it to the real max: run
+// "Lift Readout", lift it by hand to the top, and put the number here (a few degrees under it).
+constexpr double LIFT_FLIPPER_OFF_DEG = 340.0;
 
 // No PID correction between 0 and 10 degrees, but only when the target is also down there
 // (otherwise the lift could never start moving from the bottom)
@@ -108,3 +127,9 @@ constexpr double GOAL_TAG_SIZE_IN = 2.0;         // the tag's black square, edge
 // runPreAutonomous(). It stays off during autonomous; after an auton, tap the screen to bring it back (so a tuning
 // test's results stay up until you've read them).
 void startBrainScreen();
+// The auto tune's log (src/brain-screen.cpp): tuneLog() prints like printf to the PROS terminal AND shows on the brain
+// screen (no computer needed), which keeps it up after the tune until it's tapped. tuneLogSave() writes it all to the
+// SD card (rw-tune-log.txt).
+void tuneLogStart();
+void tuneLog(const char* format, ...) __attribute__((format(printf, 1, 2)));
+bool tuneLogSave();

@@ -219,7 +219,7 @@ void tuneClawCam() {
     Buzz buzz;
     uint32_t lastLogMs = 0;
     while (!tuneExitWanted()) {
-        if (controller_1.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_A)) whiteBalance(camera, title);
+        if (pressedSafe(controller_1, pros::E_CONTROLLER_DIGITAL_A)) whiteBalance(camera, title);
         const uint32_t now = pros::millis();
         const int32_t count = camera.get_object_count();
         if (cameraMissing(count, AI_VISION_PORT, title)) {
@@ -271,9 +271,9 @@ void tuneFieldCam() {
     uint32_t lastLogMs = 0;
 
     while (!tuneExitWanted()) {
-        if (controller_1.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_A)) whiteBalance(camera, title);
-        if (controller_1.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_UP)) checkIn = std::min(checkIn + 6.0, 36.0);
-        if (controller_1.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_DOWN)) checkIn = std::max(checkIn - 6.0, 12.0);
+        if (pressedSafe(controller_1, pros::E_CONTROLLER_DIGITAL_A)) whiteBalance(camera, title);
+        if (pressedSafe(controller_1, pros::E_CONTROLLER_DIGITAL_UP)) checkIn = std::min(checkIn + 6.0, 36.0);
+        if (pressedSafe(controller_1, pros::E_CONTROLLER_DIGITAL_DOWN)) checkIn = std::max(checkIn - 6.0, 12.0);
         // A cup dead ahead, checkIn from the tracking center: the bearing it should have from this camera, and how far it is
         const double cupShouldDeg = std::atan2(-ac::FP_GOAL_CAM_RIGHT, checkIn - ac::FP_GOAL_CAM_FORWARD) * 180.0 / ac::FP_PI;
         const double cupReach = std::hypot(ac::FP_GOAL_CAM_RIGHT, checkIn - ac::FP_GOAL_CAM_FORWARD);

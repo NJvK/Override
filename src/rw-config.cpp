@@ -26,7 +26,8 @@ pros::Imu inertial_sensor(17);   // IMU_PORT in main.cpp
 // RW may count directions differently from LemLib: run "Odom Test" (or push the robot by hand) and check
 // that pushing forward raises Y and pushing to the robot's right raises X. If one goes the wrong way, flip that sign.
 pros::Rotation horizontal_tracker(-13);
-pros::Rotation vertical_tracker(-14);
+// 2026-12-06 push test: 2 tiles forward read Y -51.1 (the wheel counts backwards since it was remounted): -21 -> 21
+pros::Rotation vertical_tracker(21);
 
 // Distance sensors for MCL and distance resets, one facing each way. TODO: set the real ports when they're
 // mounted (see LOCALIZATION below). For now they're on FREE ports so they can't clash with anything.
@@ -65,31 +66,47 @@ double wheel_distance_in = (36.0 / 48.0) * 2.75 * M_PI * (24.0 / 23.6);
 // overshot forward (60.7-61.6) and still stalled 1.5" short going back (58.5, RW's "close enough" limit).
 // More kp pushes through that last 1.5", more kd brakes the overshoot. kd 8 made it jerk when stopping, so 5
 // (59.8 / 59.8 in the simulator). (ki doesn't help here: RW's integral builds over the whole drive and just adds a constant push)
-double distance_kp = 2.0, distance_ki = 0, distance_kd = 5;
+// 2026-12-06 PID Tuner by hand (less drivetrain friction now, so it coasts further): kd 5 overshot 24" by 2.7-2.9";
+// kd 10: err 0.90, overshoot 1.69. (Still a little long: next try kd 12.5-15, or kp 1.5 if it jerks when it stops.)
+double distance_kp = 2.0, distance_ki = 0, distance_kd = 10.0;
 double turn_kp = 0.35, turn_ki = 0, turn_kd = 2.41;
+// AUTO TUNE (src/auto-tune.cpp; RIGHT arrow twice in driver control) finds the four gains above, heading correction
+// below and the two tracking wheel offsets further down by itself, and saves them on the SD card (rw-tune.txt).
+// true = the robot loads them from the SD card at startup, instead of the numbers here (the terminal says which it used).
+// false = always the numbers here. (No SD card, or no saved file: the numbers here either way.)
+bool use_saved_tune = true;
 // (no LemLib equivalent: keeps the robot straight while driving)
 // kp 0.6 (RW's default) only asked for ~0.4 V at 0.7 deg off: Tuning Test kept ending 0.2-0.9 deg off with X 1-3" left
-double heading_correction_kp = 1.2, heading_correction_ki = 0, heading_correction_kd = 4;
+// 2026-12-06 PID Tuner (STR) with drive kd 10: kd 10 -> 5" to the side 24" ahead, err 0.89, overshoot 1.49 (was 4)
+double heading_correction_kp = 1.2, heading_correction_ki = 0, heading_correction_kd = 10.0;
 
 // Enable or disable the use of tracking wheels
 bool using_horizontal_tracker = true;   // horizontal tracking wheel on port 13
 // 2026-11-28: it slipped (Odom Check read 22" for a 24" push, then 45" for 48" while the drive motors read 48 / 49)
 // and was off for a bit. Back on. Check: push 48" in Odom Check, Y should match L / R within about 0.5".
 // If it still slips, set this to false: forward distance then comes from the drive motors (wheel_distance_in).
-bool using_vertical_tracker = true;     // vertical tracking wheel on port 14
+bool using_vertical_tracker = true;     // vertical tracking wheel on port 21
 
 // IGNORE THESE IF YOU ARE NOT USING TRACKING WHEELS
 // These comments are in the perspective of a top down view of the robot when the robot is facing vertical
 // Vertical distance from the center of the bot to the horizontal tracking wheel (in inches, positive is when the wheel is behind the center)
-// Measured: the horizontal wheel is 1.25" behind the center (and 1" to the side, which doesn't matter for it)
-double horizontal_tracker_dist_from_center = 1.25;
+// Measured 2026-12-06 (wheels moved): the horizontal wheel is 1" IN FRONT of the center, so -1 (and 1.25" left, which
+// doesn't matter for it). Was 1.25 behind.
+double horizontal_tracker_dist_from_center = -1.0;
 // Horizontal distance from the center of the bot to the vertical tracking wheel (in inches, positive is when the wheel is to the right of the center)
-// Measured: the vertical wheel is 0.5" left of the center (and 3.25" forward, which doesn't matter for it)
-double vertical_tracker_dist_from_center = -0.5;
+// Measured 2026-12-06 (wheels moved): the vertical wheel is 1" RIGHT of the center, so +1 (and 9/8" forward, which
+// doesn't matter for it). Was 0.5 left.
+// Check both: Odom Check, spin the robot in place by hand a few turns: X and Y should stay within about 0.5" of 0.
+double vertical_tracker_dist_from_center = 1.0;
 double horizontal_tracker_diameter = 2.00836820084; // ODOM_HORIZONTAL_DIAMETER (tuned with the push test)
+// (2026-12-06: 2 tiles right read X +57.8, but that push turned the robot 6 deg and moved it ~3" forward. A clean push
+// ~54" left then read X -54.5, Y -0.3, H 0.3: the right way and the right size. Checked, left as it is.)
 // 2026-11-28: the wheel was slipping (fixed). With it fixed, Odom Check 48" tape push at 2.133: Y 48.42, drive motors
 // L 48.0 / R 48.0, so 2.133 * 48 / 48.42. Odom Check shows the diameter it's running with on line 1 ("d2.115").
-double vertical_tracker_diameter = 2.11451189079;
+// 2026-12-06 push test (wheels moved): 2 tiles (48") forward read 51.1 at 2.1145, so 2.1145 * 48 / 51.1. (The drive
+// motors read 48.8 for the same push: if a tape-measured 48" now reads about 47.2, use 48.8 instead of 48 here: 2.019.)
+// Re-checked 2026-12-06: 2 tiles forward read Y +47.7, X 0.04, H 0.6 (0.3" short in 4 ft: within a hand push). Good.
+double vertical_tracker_diameter = 1.98623426141;
 
 // ============================================================================
 // LOCALIZATION: MCL + DISTANCE RESETS (everything for "the robot knows where it is" is in this block)

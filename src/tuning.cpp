@@ -10,6 +10,9 @@
 // same spot).
 //
 // What each one is for (and the setting it tunes):
+//   Auto Tune      finds drive / turn kP and kD by itself and saves them to the SD card: src/auto-tune.cpp
+//   PID Tuner      change drive / turn kP and kD from the controller and rerun with A: what the autons drive with
+//                  (moveToPoint / turnToAngle). The fast way to retune after a drivetrain change. Bottom of this file.
 //   Odom Check     push the robot by hand: X / Y / heading and drive-motor inches. Tracking wheel signs / diameters
 //                  (src/rw-config.cpp), wheel_distance_in. A = zero.
 //   IMU Scale      spin it by hand IMU_TURNS turns clockwise: imu_scale (src/rw-config.cpp). A = start over.
@@ -56,7 +59,7 @@ void begin(const char* name) {
     coreStart(name, 3600000);
     showStatusOnController(false);
 }
-bool pressed(pros::controller_digital_e_t button) { return controller_1.get_digital_new_press(button); }
+bool pressed(pros::controller_digital_e_t button) { return pressedSafe(controller_1, button); }
 // Waits with the lift / claw service running. false = leave the tool (tuneExitWanted)
 bool idle(int ms) {
     const uint32_t start = pros::millis();
@@ -694,5 +697,187 @@ void tuneVisionPickup() {
         if (!again()) break;
 #endif
     }
+    finishSafe();
+}
+
+// =====================================================================
+//   PID TUNER (by hand): change kP / kD from the controller, no re-uploading
+// =====================================================================
+// Tunes what the autons drive with, three modes (X switches):
+//   TRN  turn_kp / turn_kd                         turnTo / turnToFace         turns 90 and back
+//   DRV  distance_kp / distance_kd                 moveTo / moveBackTo         24" forward and back
+//   STR  heading_correction_kp / kd (steering)     how moveTo steers onto its point: drives to a point 5" to the side
+//                                                  24" ahead and back (the other side the next time)
+// Every test goes out and back, so the robot ends where it started: keep pressing A. Needs 3 ft clear in front.
+//   A           run the test (out, then the next A: back)
+//   X           switch TRN / DRV / STR
+//   LEFT/RIGHT  pick kP or kD (the > on line 1)
+//   UP/DOWN     raise / lower it
+//   Y           small / big steps
+//   B           SAVE and finish: the values are used right away and saved to the SD card (rw-tune.txt), which the
+//               robot loads every time it starts (use_saved_tune in src/rw-config.cpp)
+// Controller line 2 after a run: err = how far from the target it stopped (+ = past it; STR: how far from the point),
+// os = the most it went past (overshoot). Line 3: the time.
+// The brain screen lists every run (gains and result) so you can compare them; the PROS terminal too, if a cable is in.
+// How to tune each one (do TRN first, then DRV, then STR):
+//   1. raise kP until it overshoots a little (os over 0.5" / 2 deg) or wobbles at the end
+//   2. raise kD until the overshoot is gone; if it then stops short or crawls in, that's too much kD
+//   3. good = os about 0, err under 0.5" / 1 deg, and the time doesn't go up. Run each setting 2-3 times: one run lies.
+// Started from driver control (RIGHT, then RIGHT again) or as an auton (tunePid() in src/rw-user.cpp).
+namespace {
+constexpr double PID_TUNE_DRIVE_IN = 24.0;
+constexpr double PID_TUNE_TURN_DEG = 90.0;
+constexpr double PID_TUNE_STEER_SIDE_IN = 5.0, PID_TUNE_STEER_AHEAD_IN = 24.0;
+
+enum class PidMode { turn, drive, steer };
+struct PidMove {
+    bool turn;
+    double x, y, heading;
+    int dir;
+};
+PidMove pidPending{false, 0, 0, 0, 1};
+void runPidMove() {
+    if (pidPending.turn) ::turnToAngle(pidPending.heading, 3000, true, 12);
+    else ::moveToPoint(pidPending.x, pidPending.y, pidPending.dir, 3000, true, 12);
+}
+}  // namespace
+
+// The tuner itself. Returns when B is pressed (after saving).
+void runPidTuner() {
+    begin("pid tuner");
+    tuneLogStart();   // the brain screen lists the runs
+    McPause pause;
+    PidMode mode = PidMode::turn;
+    int which = 0;     // 0 = kP, 1 = kD
+    bool big = false;
+    bool out = true;   // next run: out (true) or back (false)
+    int steerSide = 1;
+    setPose(0, 0, 0);
+    for (auto b : {pros::E_CONTROLLER_DIGITAL_A, pros::E_CONTROLLER_DIGITAL_B, pros::E_CONTROLLER_DIGITAL_X, pros::E_CONTROLLER_DIGITAL_Y,
+                   pros::E_CONTROLLER_DIGITAL_LEFT, pros::E_CONTROLLER_DIGITAL_RIGHT, pros::E_CONTROLLER_DIGITAL_UP,
+                   pros::E_CONTROLLER_DIGITAL_DOWN}) {
+        pressed(b);   // (forget presses from before)
+    }
+    auto kp = [&]() -> double& {
+        return mode == PidMode::turn ? turn_kp : (mode == PidMode::drive ? distance_kp : heading_correction_kp);
+    };
+    auto kd = [&]() -> double& {
+        return mode == PidMode::turn ? turn_kd : (mode == PidMode::drive ? distance_kd : heading_correction_kd);
+    };
+    auto name = [&]() { return mode == PidMode::turn ? "TRN" : (mode == PidMode::drive ? "DRV" : "STR"); };
+    auto step = [&]() {
+        // Small steps: about 5% of a typical value for that gain. Big: 5x.
+        const double small = mode == PidMode::turn ? (which == 0 ? 0.02 : 0.2) : (which == 0 ? 0.1 : 0.5);
+        return big ? small * 5.0 : small;
+    };
+    auto show = [&]() {
+        pad::line(0, "%s %ckP%.2f %ckD%.2f", name(), which == 0 ? '>' : ' ', kp(), which == 1 ? '>' : ' ', kd());
+    };
+    pad::line(1, "%s", "A run X mode B save");
+    pad::line(2, "%s", "</> pick ^/v change");
+    show();
+    tuneLog("PID TUNER (by hand). A = run, X = mode, B = save + finish\n");
+    while (true) {
+        if (pressed(pros::E_CONTROLLER_DIGITAL_B)) break;
+        if (pressed(pros::E_CONTROLLER_DIGITAL_X)) {
+            mode = mode == PidMode::turn ? PidMode::drive : (mode == PidMode::drive ? PidMode::steer : PidMode::turn);
+            out = true;
+            show();
+        }
+        if (pressed(pros::E_CONTROLLER_DIGITAL_LEFT) || pressed(pros::E_CONTROLLER_DIGITAL_RIGHT)) {
+            which = 1 - which;
+            show();
+        }
+        if (pressed(pros::E_CONTROLLER_DIGITAL_Y)) {
+            big = !big;
+            pad::line(2, "steps: %s (%.2f)", big ? "big" : "small", step());
+        }
+        if (pressed(pros::E_CONTROLLER_DIGITAL_UP)) {
+            (which == 0 ? kp() : kd()) += step();
+            show();
+        }
+        if (pressed(pros::E_CONTROLLER_DIGITAL_DOWN)) {
+            double& g = which == 0 ? kp() : kd();
+            g = std::max(g - step(), 0.0);
+            show();
+        }
+        if (pressed(pros::E_CONTROLLER_DIGITAL_A)) {
+            // Out from where it started (0, 0, heading 0), or back to it
+            if (out) setPose(0, 0, getInertialHeading() - wrap180(getInertialHeading()));   // (the start, as it is now)
+            const double fromH = getInertialHeading(), fromX = x_pos, fromY = y_pos;
+            const bool turn = mode == PidMode::turn;
+            double tx = 0, ty = 0, th = 0;
+            if (turn) {
+                const double want = out ? PID_TUNE_TURN_DEG : 0.0;
+                th = fromH + wrap180(want - fromH);
+            } else if (out) {
+                tx = mode == PidMode::steer ? steerSide * PID_TUNE_STEER_SIDE_IN : 0.0;
+                ty = mode == PidMode::steer ? PID_TUNE_STEER_AHEAD_IN : PID_TUNE_DRIVE_IN;
+            }
+            const double len = std::hypot(tx - fromX, ty - fromY);
+            const double ux = len > 0 ? (tx - fromX) / len : 0, uy = len > 0 ? (ty - fromY) / len : 0;
+            const double hr = fromH * FP_PI / 180.0;
+            pidPending = {turn, tx, ty, th, (ux * std::sin(hr) + uy * std::cos(hr)) >= 0 ? 1 : -1};
+            const double turnDir = th >= fromH ? 1.0 : -1.0;
+            auto past = [&]() {
+                return turn ? (getInertialHeading() - th) * turnDir : (x_pos - tx) * ux + (y_pos - ty) * uy;
+            };
+            pad::line(1, "%s", "running...");
+            const uint32_t start = pros::millis();
+            uint32_t endMs = 0;
+            double worstPast = -1e9;
+            ::runAsync(runPidMove);
+            // During the move and 500 ms after it: the furthest it got past the target
+            while (true) {
+                if (endMs == 0 && !::isMotionRunning()) {
+                    endMs = pros::millis();
+                    stopChassis(pros::MotorBrake::hold);
+                }
+                if (endMs != 0 && pros::millis() - endMs >= 500) break;
+                worstPast = std::max(worstPast, past());
+                service();
+                pros::delay(10);
+            }
+            const double secs = (endMs - start) / 1000.0;
+            const double over = std::max(worstPast, 0.0);
+            // Turn / drive: + past the target, - short. Steering: how far from the point it stopped.
+            const double err = mode == PidMode::steer ? std::hypot(x_pos - tx, y_pos - ty) : past();
+            pad::line(1, "err%+.2f os%.2f", err, over);
+            pad::line(2, "%.2fs %s  A=run", secs, out ? "out" : "back");
+            tuneLog("%s kP %.2f kD %.2f %-4s err %+5.2f os %4.2f %.2fs\n", name(), kp(), kd(), out ? "out" : "back", err, over, secs);
+            if (!out && mode == PidMode::steer) steerSide = -steerSide;   // the other side next time
+            out = !out;
+        }
+        service();
+        pros::delay(10);
+    }
+    stopChassis(pros::MotorBrake::brake);
+    const bool saved = saveTuneToSd();
+    tuneLog("SAVED: drive %.3f / %.3f, turn %.3f / %.3f, steer %.3f / %.3f%s\n", distance_kp, distance_kd, turn_kp, turn_kd,
+            heading_correction_kp, heading_correction_kd, saved ? " (SD card)" : "");
+    if (!saved) {
+        tuneLog("No SD card: paste into src/rw-config.cpp:\n  double distance_kp = %.3f, distance_ki = 0, distance_kd = %.3f;\n"
+                "  double turn_kp = %.3f, turn_ki = 0, turn_kd = %.3f;\n"
+                "  double heading_correction_kp = %.3f, heading_correction_ki = 0, heading_correction_kd = %.3f;\n",
+                distance_kp, distance_kd, turn_kp, turn_kd, heading_correction_kp, heading_correction_kd);
+    }
+    pad::line(0, "%s", saved ? "SAVED to SD card" : "NO SD: see brain");
+    pad::line(1, "D%.2f/%.1f T%.2f/%.1f", distance_kp, distance_kd, turn_kp, turn_kd);
+    pad::line(2, "S%.2f/%.1f", heading_correction_kp, heading_correction_kd);
+    pad::rumble("-.-");
+}
+
+// As an auton (tunePid() in src/rw-user.cpp): the tuner, then the saved values stay up until autonomous ends
+void tunePid() {
+    runPidTuner();
+    while (true) {
+        service();
+        pros::delay(50);
+    }
+}
+
+// From driver control (RIGHT, then RIGHT again, src/main.cpp): the tuner, then back to driving
+void pidTunerFromDriver() {
+    runPidTuner();
     finishSafe();
 }

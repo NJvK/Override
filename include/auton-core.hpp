@@ -222,7 +222,8 @@ inline constexpr double FP_RESET_MAX_JUMP = 4.0;        // inches: a reset that 
 // On the way into a pickup the claw camera is asked first (only with the claw open); if it has nothing, the field camera.
 // 2026-11-29: the cameras were off for a while ("doesn't use the vision sensors"), then back ON ("turn back on the
 // cameras ... make the robot do the same thing every time"), with the agreement check below (FP_AIM_AGREE_...).
-inline constexpr bool FP_USE_PIN_VISION = true;
+// 2026-12-06: the AI Vision sensors are coming off the robot. All three switches are false, so no auton touches them.
+inline constexpr bool FP_USE_PIN_VISION = false;
 inline constexpr int FP_PIN_CAM_PORT = AI_VISION_PORT;   // the claw camera (include/robot.hpp)
 // The model's class ids for a cup (the sensor doesn't report class names). Claw Cam 2026-11-23: cup = 4 (pins = 2 / 3,
 // not used). If a stack or the matchload shows up as another id in the Claw Cam tool, add it here.
@@ -244,11 +245,11 @@ inline constexpr int FP_CLAW_CAM_MAX_CENTER_Y = 160;
 //   - the autos only use the claw camera while the claw is OPEN: opening, and for at least this long (the arms
 //     swing out of the picture). Closed / off (it closes by itself) = the arms are in view, so it's not read.
 inline constexpr int FP_CLAW_CAM_OPEN_MS = 200;   // measured 2026-11-23: the claw opens fully in 200 ms
-inline constexpr bool FP_USE_GOAL_TAG = true;           // the field camera lines goal approaches up on the tags
+inline constexpr bool FP_USE_GOAL_TAG = false;          // the field camera lines goal approaches up on the tags
 // ...and lines pickups up on cups too, close up only (FP_FIELD_PIN_MAX_DIST). It's the only camera for pickups the
 // claw doesn't open for (the 4-pin's wall cup, the skills matchload).
 // Back ON 2026-11-23 once FP_GOAL_CAM_YAW was fixed (the cup check read +0.2" at 18" and +0.8" at 30").
-inline constexpr bool FP_FIELD_CAM_SEES_PINS = true;
+inline constexpr bool FP_FIELD_CAM_SEES_PINS = false;   // (off: sensors removed 2026-12-06)
 inline constexpr int FP_GOAL_CAM_PORT = GOAL_VISION_PORT;   // the field camera (include/robot.hpp)
 // Where the field camera's lens is, from the tracking center (the point odometry tracks, between the drive wheels).
 // Measured: 6 5/8" forward, 5 1/8" LEFT (2026-11-23, was 6.5 / 5.5), 3.6" up.

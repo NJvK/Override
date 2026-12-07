@@ -11,6 +11,9 @@
 //                           right of the camera's own straight ahead), which is what sets FP_GOAL_CAM_YAW
 //   CLAW CAM              what the claw camera (AI_VISION_PORT, in the claw) sees: pins / cups. Ones that start in the
 //                           bottom third of its picture are the red gears and are shown grey
+// AUTO TUNE LOG: while the auto tune runs (src/auto-tune.cpp), the screen shows its log instead (the last lines of
+// what it's doing and why it stopped), and keeps showing it after the tune until the screen is tapped. The same lines
+// go to the PROS terminal and, at the end of the tune, to the SD card (rw-tune-log.txt).
 // It's off during autonomous (the tuning tests draw there). After an auton it waits for a tap on the screen before
 // it draws again, so a tuning test's results stay up until you've read them.
 // =====================================================================
@@ -20,11 +23,71 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdarg>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #ifndef RW_SIM_PROS
 #include "pros/ai_vision.hpp"   // the simulator has no AI Vision sensor
 #endif
+
+// =====================================================================
+//   AUTO TUNE LOG (declared in include/robot.hpp)
+// =====================================================================
+namespace {
+constexpr int LOG_COLS = 58;          // characters across the screen (small text)
+constexpr int LOG_SCREEN_ROWS = 11;   // rows shown under the title
+constexpr size_t LOG_KEEP = 400;      // rows kept for the SD card file
+pros::Mutex logMutex;
+std::vector<std::string> logRows;     // wrapped to LOG_COLS
+std::vector<std::string> logLines;    // as written (the SD card file)
+bool logShowing = false;
+int logVersion = 0;                   // bumps on every change, so the screen only redraws when it must
+}  // namespace
+
+void tuneLogStart() {
+    logMutex.take();
+    logRows.clear();
+    logLines.clear();
+    logShowing = true;
+    logVersion++;
+    logMutex.give();
+}
+
+void tuneLog(const char* format, ...) {
+    char text[2048];   // (the end-of-tune summary is ~700 characters)
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    std::printf("%s", text);   // the PROS terminal (when a cable is in)
+    logMutex.take();
+    // Split into lines, and wrap each to the screen's width
+    const char* start = text;
+    while (*start) {
+        const char* end = std::strchr(start, '\n');
+        std::string one = end ? std::string(start, end - start) : std::string(start);
+        if (!one.empty()) {
+            logLines.push_back(one);
+            for (size_t at = 0; at < one.size(); at += LOG_COLS) logRows.push_back((at ? "  " : "") + one.substr(at, LOG_COLS - (at ? 2 : 0)));
+        }
+        if (!end) break;
+        start = end + 1;
+    }
+    while (logLines.size() > LOG_KEEP) logLines.erase(logLines.begin());
+    while (logRows.size() > static_cast<size_t>(LOG_SCREEN_ROWS) * 4) logRows.erase(logRows.begin());
+    logVersion++;
+    logMutex.give();
+}
+
+bool tuneLogSave() {
+    logMutex.take();
+    std::string all;
+    for (const std::string& one : logLines) all += one + "\n";
+    logMutex.give();
+    return hw::sdSave("rw-tune-log.txt", all.c_str(), static_cast<int>(all.size()));
+}
 
 namespace {
 
@@ -160,6 +223,40 @@ void drawVision() {
 }
 #endif
 
+// The auto tune log page. Returns true while it's showing (a tap on the screen closes it).
+bool drawTuneLog(bool& drawnFrame, int& drawnVersion) {
+    logMutex.take();
+    const bool showing = logShowing;
+    logMutex.give();
+    if (!showing) return false;
+    int x = 0, y = 0;
+    if (hw::screenTouch(x, y)) {   // tap: back to the normal page
+        logMutex.take();
+        logShowing = false;
+        logMutex.give();
+        drawnFrame = false;
+        return false;
+    }
+    logMutex.take();
+    const int version = logVersion;
+    std::vector<std::string> rows(logRows.end() - std::min(logRows.size(), static_cast<size_t>(LOG_SCREEN_ROWS)), logRows.end());
+    logMutex.give();
+    // Redraw when something changed (and now and then anyway: RW's moves draw their own graph on the screen)
+    static uint32_t lastDraw = 0;
+    if (version == drawnVersion && pros::millis() - lastDraw < 1000) return true;
+    drawnVersion = version;
+    lastDraw = pros::millis();
+    hw::screenClear(BLACK);
+    line(8, 4, true, CYAN, "AUTO TUNE LOG   (tap the screen to close)");
+    for (size_t i = 0; i < static_cast<size_t>(LOG_SCREEN_ROWS); i++) {
+        const char* text = i < rows.size() ? rows[i].c_str() : "";
+        const bool stop = std::strstr(text, "STOP") != nullptr, done = std::strstr(text, "DONE") != nullptr;
+        line(4, 30 + static_cast<int>(i) * 19, false, stop ? YELLOW : (done ? GREEN : WHITE), text);
+    }
+    drawnFrame = false;   // the normal page draws its frame again afterwards
+    return true;
+}
+
 void screenLoop() {
 #ifndef RW_SIM_PROS
     // Field camera: pins / cups (the model's objects) and AprilTags. Claw camera: pins / cups.
@@ -167,6 +264,7 @@ void screenLoop() {
     clawCamera().enable_detection_types(pros::AivisionModeType::objects);
 #endif
     bool drawnFrame = false;
+    int drawnLogVersion = -1;
     bool wasAuton = false;
     bool waitForTap = false;
     while (true) {
@@ -180,6 +278,10 @@ void screenLoop() {
         if (wasAuton) {
             wasAuton = false;
             waitForTap = true;
+        }
+        if (drawTuneLog(drawnFrame, drawnLogVersion)) {   // the auto tune's log, while it's up
+            pros::delay(REFRESH_MS);
+            continue;
         }
         if (waitForTap) {
             int x = 0, y = 0;

@@ -17,6 +17,9 @@ void runAutonomous() {
   // fourPinBlueRight();  // 4P Blue Right: 15s
 
   // ---- Tuning tools (run until autonomous ends; what each does: the top of src/tuning.cpp) ----
+  // tuneAuto();          // Auto Tune: odom offsets + turn / drive / steering PID by itself (3 ft clear, ~4 min)
+  // tunePid();           // PID Tuner by hand: turn / drive / steering kP + kD from the controller, B saves
+  //                       (or in DRIVER CONTROL: RIGHT = push-by-hand X / Y readout, RIGHT again = PID Tuner)
   // tuneOdomCheck();     // Odom Check: push by hand
   // tuneImuScale();      // IMU Scale: spin 10 turns
   // tuneFeedforward();   // Feedforward: needs 4ft clear front + back
@@ -34,7 +37,7 @@ void runAutonomous() {
 
 // Controller sticks read -127 to 127; RW's driver functions take -100 to 100
 double stick(pros::controller_analog_e_t axis) {
-  return controller_1.get_analog(axis) * 100.0 / 127.0;
+  return stickSafe(controller_1, axis) * 100.0 / 127.0;
 }
 
 void runDriver() {
@@ -48,6 +51,9 @@ void runPreAutonomous() {
 
   // Calibrate the inertial sensor and wait for it (about 2 seconds). Keep the robot still.
   inertial_sensor.reset(true);
+
+  // What the auto tune saved on the SD card: PID gains + tracking wheel offsets (use_saved_tune in src/rw-config.cpp)
+  if (use_saved_tune) loadSavedTune();
 
   // odom tracking (picks the setup from using_horizontal_tracker / using_vertical_tracker)
   startOdometry();

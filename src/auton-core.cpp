@@ -833,7 +833,8 @@ void service() {
             break;
     }
 
-    // Flipper
+    // Flipper (off whenever the lift is at its max height: LIFT_FLIPPER_OFF_DEG, include/robot.hpp)
+    if (fpFlipMode != FlipMode::off && getDR4BPosition() >= LIFT_FLIPPER_OFF_DEG) fpFlipMode = FlipMode::off;
     if (fpFlipMode == FlipMode::up) {
         flipper.move_velocity(FP_FLIP_RPM);   // keeps pushing while it's flipped (like holding A)
     } else if (fpFlipMode == FlipMode::down) {

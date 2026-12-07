@@ -794,16 +794,28 @@ void opcontrol() {
     bool tipLiftDone = false;
 
     while (true) {
+        // RIGHT (src/auto-tune.cpp): the robot goes limp and the controller shows X / Y / heading, to push it by hand
+        // (A = zero). RIGHT again starts the PID tuner, by hand (src/tuning.cpp; B saves and comes back here); B goes
+        // back to driving. (The automatic tuner, autoTuneFromDriver(), is still in src/auto-tune.cpp, not on a button.)
+        if (pressedSafe(controller, pros::E_CONTROLLER_DIGITAL_RIGHT)) {
+            driverActive = false;   // the readout / tuner has the controller screen
+            if (odomReadoutFromDriver()) pidTunerFromDriver();
+            driverSetup();          // drive back on coast, lift PID holding where it is
+            intakeDirection = 0;
+            clawHolding = false;
+            driverActive = true;
+            continue;
+        }
 
         // Drive
-        int leftY = deadband(controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y));
-        int rightX = deadband(controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X));
+        int leftY = deadband(stickSafe(controller, pros::E_CONTROLLER_ANALOG_LEFT_Y));
+        int rightX = deadband(stickSafe(controller, pros::E_CONTROLLER_ANALOG_RIGHT_X));
 
         driverArcadeDrive(leftY, 0.9 * rightX);   // same feel as LemLib's chassis.arcade()
 
         // Lift buttons: L1 = manual up, L2 = manual down
-        bool l1Held = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1);
-        bool l2Held = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2);
+        bool l1Held = heldSafe(controller, pros::E_CONTROLLER_DIGITAL_L1);
+        bool l2Held = heldSafe(controller, pros::E_CONTROLLER_DIGITAL_L2);
 
         // Lift zeroing only lasts while L2 is held
         if (!l2Held) {
@@ -1002,12 +1014,12 @@ void opcontrol() {
             }
         }
         // Claw
-        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1)) {
+        if (heldSafe(controller, pros::E_CONTROLLER_DIGITAL_R1)) {
 
             clawHolding = true;
             claw.move_velocity(200);
 
-        } else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)) {
+        } else if (heldSafe(controller, pros::E_CONTROLLER_DIGITAL_R2)) {
 
             clawHolding = false;
             claw.move_velocity(-200);
@@ -1025,13 +1037,13 @@ void opcontrol() {
         // It watches the claw both while R1 is held AND after R1 is released (the claw keeps squeezing at
         // CLAW_HOLD_VOLTAGE), so a quick tap of R1 still counts. Pressing R1 again or using R2 re-arms it.
         {
-            bool r1Held = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1);
-            bool r2Held = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2);
+            bool r1Held = heldSafe(controller, pros::E_CONTROLLER_DIGITAL_R1);
+            bool r2Held = heldSafe(controller, pros::E_CONTROLLER_DIGITAL_R2);
             uint32_t now = pros::millis();
 
             double clawSpeed = std::fabs(claw.get_actual_velocity());
 
-            if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
+            if (pressedSafe(controller, pros::E_CONTROLLER_DIGITAL_R1)) {
                 r1PressStartMs = now;
                 clawSlow = false;
                 clawStallLatched = false;
@@ -1090,18 +1102,18 @@ void opcontrol() {
         }
 
         // Intake: X = forward on / off, B = reverse on / off. Pressing the other button switches straight over.
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_X)) {
+        if (pressedSafe(controller, pros::E_CONTROLLER_DIGITAL_X)) {
             intakeDirection = (intakeDirection == 1) ? 0 : 1;
         }
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_B)) {
+        if (pressedSafe(controller, pros::E_CONTROLLER_DIGITAL_B)) {
             intakeDirection = (intakeDirection == -1) ? 0 : -1;
         }
 
         // Pin flipper: hold A = flip (and stay flipped), let go = back down to the intake position, then off
         {
-            bool aHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_A);
-            bool downHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_DOWN);
-            bool upHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_UP);
+            bool aHeld = heldSafe(controller, pros::E_CONTROLLER_DIGITAL_A);
+            bool downHeld = heldSafe(controller, pros::E_CONTROLLER_DIGITAL_DOWN);
+            bool upHeld = heldSafe(controller, pros::E_CONTROLLER_DIGITAL_UP);
             uint32_t now = pros::millis();
 
             if (downHeld || upHeld) {
@@ -1149,6 +1161,8 @@ void opcontrol() {
             aWasHeld = aHeld;
             flipperOverriding = downHeld || upHeld;
             flipperUpOverriding = upHeld && !downHeld;
+            // Lift at its max height: flipper off, whatever the buttons say (LIFT_FLIPPER_OFF_DEG, include/robot.hpp)
+            if (getDR4BPosition() >= LIFT_FLIPPER_OFF_DEG) flipper.move_voltage(0);
         }
         intake.move_voltage(intakeDirection * INTAKE_VOLTAGE);   // after the flipper (letting go of A turns it off)
         // -----------------------------------------------
