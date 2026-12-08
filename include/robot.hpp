@@ -110,7 +110,9 @@ double getStackAimExtra(double height);
 
 // CLAW camera: the AI Vision sensor in the middle of the claw, behind the red gears (pins / cups only; the gears block the
 // bottom third of its picture). The autons line pins up with the claw with it; the brain screen shows what it sees.
-constexpr int AI_VISION_PORT = 5;
+// Port 0 = no sensor: both AI Vision sensors are off the robot (2026-12-07; was port 5, which is the flipper now).
+// Every camera read already treats a missing sensor as "sees nothing". Put the real port back here to use it again.
+constexpr int AI_VISION_PORT = 0;
 // Cups the model is less sure about than this are ignored (every auton's camera aiming, the Claw Cam / Field Cam /
 // Vision Pickup tools, and greyed out on the brain screen). 0 = use everything. Claw Cam 2026-11-23: real cups,
 // stacks and matchloads never scored under 62 (lo), so 55 leaves some room. (Score alone doesn't catch the gears:
@@ -119,7 +121,7 @@ constexpr int AI_VISION_MIN_SCORE = 55;
 // FIELD camera: the second AI Vision sensor, low at the front-right corner of the chassis, turned a little inward. It sees
 // pins / cups and the AprilTags on the goals: the autons line up every goal approach on the tags and find pins with it from
 // further out than the claw camera (include/auton-core.hpp, AI VISION block). The brain screen shows what it sees.
-constexpr int GOAL_VISION_PORT = 21;
+constexpr int GOAL_VISION_PORT = 0;              // 0 = no sensor (off the robot 2026-12-07; was port 21)
 constexpr double GOAL_TAG_SIZE_IN = 2.0;         // the tag's black square, edge to edge (inches): about 2". The distance the
                                                  // brain screen shows scales with it, so check it against a tape measure
 

@@ -29,8 +29,8 @@ void runAutonomous() {
   // tuneLiftTest();   // Lift Test: lift timing
   // tuneLiftReadout();     // Lift Readout: lift limp, move it by hand, sensor on the controller
   // tuneSensors();       // Sensors + MCL: start at the skills start
-  // tuneClawCam();       // Claw Cam: AI Vision in the claw, port 5
-  // tuneFieldCam();      // Field Cam: AI Vision on the chassis, port 21
+  // tuneClawCam();       // Claw Cam: AI Vision in the claw (removed: port 0)
+  // tuneFieldCam();      // Field Cam: AI Vision on the chassis (removed: port 0)
   // tuneVisionPickup();  // Vision Pickup: cup within 30in
   // tuneSimCalibrate();  // Sim Calibrate: drive log for the simulator's fitter
 }

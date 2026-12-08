@@ -209,10 +209,10 @@ inline constexpr double FP_RESET_MAX_JUMP = 4.0;        // inches: a reset that 
 //   AI VISION
 // =====================================================================
 // Two cameras (see the photos of the robot):
-//   CLAW camera  (port AI_VISION_PORT, 5): in the middle of the claw, behind the red gears, looking out through the claw
+//   CLAW camera  (port AI_VISION_PORT, 0 = removed; was 5): in the middle of the claw, behind the red gears, looking out through the claw
 //                opening. The gears block the bottom third of its picture. Its job is the last part of a pickup: the
 //                cup it sees is lined up with the middle of the claw.
-//   FIELD camera (port GOAL_VISION_PORT, 21): low at the front-LEFT corner of the chassis, turned inward (pointing to
+//   FIELD camera (port GOAL_VISION_PORT, 0 = removed; was 21): low at the front-LEFT corner of the chassis, turned inward (pointing to
 //                the right of straight ahead, toward the claw). Sees cups AND the AprilTags on the goals, and it lines up
 //                every goal approach on the goal's tag. Better lit than the claw camera.
 // PICKUPS ARE AIMED ON CUPS ONLY (2026-11-23): the model finds cups far better than pins, and every pickup has a cup

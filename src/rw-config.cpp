@@ -31,7 +31,9 @@ pros::Rotation vertical_tracker(21);
 
 // Distance sensors for MCL and distance resets, one facing each way. TODO: set the real ports when they're
 // mounted (see LOCALIZATION below). For now they're on FREE ports so they can't clash with anything.
-// (Ports in use: 1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 14, 17, 19, 20. Free: 6, 8, 15, 16, 18, 21.)
+// (Ports in use, 2026-12-07: drive 1, 10, 11, 12, 19, 20 / lift 2 / lift rotation 4 / flipper 5 / intake 7 /
+//  horizontal tracker 13 / claw 14 / IMU 17 / vertical tracker 21. Distance sensors: 6, 15, 16, 18. Free: 3, 8, 9.
+//  No AI Vision sensors any more: AI_VISION_PORT / GOAL_VISION_PORT are 0 in include/robot.hpp.)
 pros::Distance front_sensor(6);
 pros::Distance left_sensor(15);
 pros::Distance right_sensor(18);

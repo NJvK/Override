@@ -1,5 +1,5 @@
 // =====================================================================
-//   AI VISION TUNING: "Claw Cam" (port 5) and "Field Cam" (port 21)
+//   AI VISION TUNING: "Claw Cam" and "Field Cam" (ports in include/robot.hpp; both 0 = removed)
 // =====================================================================
 // Picked like any auton (uncomment it in runAutonomous(), src/rw-user.cpp). The robot doesn't drive. Everything is on the
 // CONTROLLER screen; the PROS terminal gets one summary line a second. A = auto white balance for the light it's in
