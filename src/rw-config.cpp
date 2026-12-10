@@ -27,13 +27,11 @@ pros::Imu inertial_sensor(17);   // IMU_PORT in main.cpp
 // that pushing forward raises Y and pushing to the robot's right raises X. If one goes the wrong way, flip that sign.
 pros::Rotation horizontal_tracker(-13);
 // 2026-12-06 push test: 2 tiles forward read Y -51.1 (the wheel counts backwards since it was remounted): -21 -> 21
-pros::Rotation vertical_tracker(14);
+pros::Rotation vertical_tracker(21);
 
 // Distance sensors for MCL and distance resets, one facing each way. TODO: set the real ports when they're
 // mounted (see LOCALIZATION below). For now they're on FREE ports so they can't clash with anything.
-// (Ports in use, 2026-12-07: drive 1, 10, 11, 12, 19, 20 / lift 2 / lift rotation 4 / flipper 5 / intake 7 /
-//  horizontal tracker 13 / claw 14 / IMU 17 / vertical tracker 21. Distance sensors: 6, 15, 16, 18. Free: 3, 8, 9.
-//  No AI Vision sensors any more: AI_VISION_PORT / GOAL_VISION_PORT are 0 in include/robot.hpp.)
+// (Ports in use: 1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 14, 17, 19, 20. Free: 6, 8, 15, 16, 18, 21.)
 pros::Distance front_sensor(6);
 pros::Distance left_sensor(15);
 pros::Distance right_sensor(18);
@@ -68,9 +66,7 @@ double wheel_distance_in = (36.0 / 48.0) * 2.75 * M_PI * (24.0 / 23.6);
 // overshot forward (60.7-61.6) and still stalled 1.5" short going back (58.5, RW's "close enough" limit).
 // More kp pushes through that last 1.5", more kd brakes the overshoot. kd 8 made it jerk when stopping, so 5
 // (59.8 / 59.8 in the simulator). (ki doesn't help here: RW's integral builds over the whole drive and just adds a constant push)
-// 2026-12-06 PID Tuner by hand (less drivetrain friction now, so it coasts further): kd 5 overshot 24" by 2.7-2.9";
-// kd 10: err 0.90, overshoot 1.69. (Still a little long: next try kd 12.5-15, or kp 1.5 if it jerks when it stops.)
-double distance_kp = 2.0, distance_ki = 0, distance_kd = 10.0;
+double distance_kp = 2.0, distance_ki = 0, distance_kd = 5;
 double turn_kp = 0.35, turn_ki = 0, turn_kd = 2.41;
 // AUTO TUNE (src/auto-tune.cpp; RIGHT arrow twice in driver control) finds the four gains above, heading correction
 // below and the two tracking wheel offsets further down by itself, and saves them on the SD card (rw-tune.txt).
@@ -79,15 +75,15 @@ double turn_kp = 0.35, turn_ki = 0, turn_kd = 2.41;
 bool use_saved_tune = true;
 // (no LemLib equivalent: keeps the robot straight while driving)
 // kp 0.6 (RW's default) only asked for ~0.4 V at 0.7 deg off: Tuning Test kept ending 0.2-0.9 deg off with X 1-3" left
-// 2026-12-06 PID Tuner (STR) with drive kd 10: kd 10 -> 5" to the side 24" ahead, err 0.89, overshoot 1.49 (was 4)
-double heading_correction_kp = 1.2, heading_correction_ki = 0, heading_correction_kd = 10.0;
+double heading_correction_kp = 1.2, heading_correction_ki = 0, heading_correction_kd = 4;
 
 // Enable or disable the use of tracking wheels
-bool using_horizontal_tracker = true;   // horizontal tracking wheel on port 13
-// 2026-11-28: it slipped (Odom Check read 22" for a 24" push, then 45" for 48" while the drive motors read 48 / 49)
-// and was off for a bit. Back on. Check: push 48" in Odom Check, Y should match L / R within about 0.5".
-// If it still slips, set this to false: forward distance then comes from the drive motors (wheel_distance_in).
-bool using_vertical_tracker = true;     // vertical tracking wheel on port 21
+// 2026-12-10: BOTH TRACKING WHEELS TAKEN OFF THE ROBOT. Position now comes from the drive motors (forward distance,
+// wheel_distance_in above) and the IMU (heading). Sideways slides (bumps, a wheel slipping sideways) aren't seen:
+// MCL (use_mcl, distance sensors) is what corrects them. The offsets / diameters below are no longer used.
+// (Ports 13 and 21 are free now: the two Rotation lines above can stay, nothing reads them.)
+bool using_horizontal_tracker = false;  // was the horizontal tracking wheel on port 13
+bool using_vertical_tracker = false;    // was the vertical tracking wheel on port 21
 
 // IGNORE THESE IF YOU ARE NOT USING TRACKING WHEELS
 // These comments are in the perspective of a top down view of the robot when the robot is facing vertical

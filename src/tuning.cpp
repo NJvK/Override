@@ -30,8 +30,8 @@
 //                  Heights for ALLIANCE_HEIGHTS (main.cpp), checking the sensor's zero.
 //   Sensors + MCL  at the skills start: the 4 distance sensors, X / Y, MCL spread. A = one distance reset now,
 //                  Y = back to the start pose. distance_sensor_scale, sensor offsets, use_mcl / resets.
-//   Claw Cam       the AI Vision sensor in the claw (removed: port 0): src/ai-vision-tuning.cpp
-//   Field Cam      the AI Vision sensor on the chassis (removed: port 0): tags (FP_GOAL_CAM_YAW) and pins
+//   Claw Cam       the AI Vision sensor in the claw (port 5): src/ai-vision-tuning.cpp
+//   Field Cam      the AI Vision sensor on the chassis (port 21): tags (FP_GOAL_CAM_YAW) and pins
 //   Sim Calibrate  records the drive for the simulator's fitter (sim/fit-profile.sh), ~15 s, 4 ft clear all round
 //   Vision Pickup  a cup / stack up to 30" ahead: the cameras find it, the auton pickup code drives to it and grabs it
 // =====================================================================

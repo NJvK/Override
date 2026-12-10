@@ -50,7 +50,7 @@ constexpr int DR4B_ROTATION_PORT = 4;
 pros::Rotation dr4bRotation(DR4B_ROTATION_PORT);
 
 // Other mechanisms
-pros::Motor claw(-21);                      // reversed (was port 14; swapped with the vertical odom 2026-12-09)
+pros::Motor claw(-9);
 // Toggle mechanism: not on the robot any more. Its driver code is gone; this one line stays only because the
 // autons (skillsauto.cpp) still use the name. Port 0 = dummy port (no real device), so it never touches a real port.
 pros::Motor toggleMechanism(0);
@@ -62,7 +62,7 @@ constexpr int INTAKE_VOLTAGE = 12000;      // intake power when on (12000 = full
 //              for FLIPPER_RETURN_STALL_MS (it can't move any more = it's home).
 // move_velocity() uses as much power as it needs (up to full) to keep its speed, so it pushes through
 // instead of getting stuck.
-constexpr int FLIPPER_PORT = 5;             // was 3 until 2026-12-07 (5 used to be the claw camera)
+constexpr int FLIPPER_PORT = 3;
 pros::Motor flipper(-FLIPPER_PORT);         // reversed; use FLIPPER_PORT (no minus) to flip it back
 constexpr int FLIPPER_RPM = 110;            // flipper speed going up / flipping (rpm). Auton uses the same (FP_FLIP_RPM in fourpin.cpp)
 constexpr int FLIPPER_DOWN_RPM = 75;        // flipper speed going back down to the intake position (rpm)
