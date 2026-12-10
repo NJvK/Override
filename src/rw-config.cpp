@@ -27,7 +27,7 @@ pros::Imu inertial_sensor(17);   // IMU_PORT in main.cpp
 // that pushing forward raises Y and pushing to the robot's right raises X. If one goes the wrong way, flip that sign.
 pros::Rotation horizontal_tracker(-13);
 // 2026-12-06 push test: 2 tiles forward read Y -51.1 (the wheel counts backwards since it was remounted): -21 -> 21
-pros::Rotation vertical_tracker(21);
+pros::Rotation vertical_tracker(14);
 
 // Distance sensors for MCL and distance resets, one facing each way. TODO: set the real ports when they're
 // mounted (see LOCALIZATION below). For now they're on FREE ports so they can't clash with anything.

@@ -50,7 +50,7 @@ constexpr int DR4B_ROTATION_PORT = 4;
 pros::Rotation dr4bRotation(DR4B_ROTATION_PORT);
 
 // Other mechanisms
-pros::Motor claw(-14);                      // reversed (was port 9 until 2026-12-07)
+pros::Motor claw(-21);                      // reversed (was port 14; swapped with the vertical odom 2026-12-09)
 // Toggle mechanism: not on the robot any more. Its driver code is gone; this one line stays only because the
 // autons (skillsauto.cpp) still use the name. Port 0 = dummy port (no real device), so it never touches a real port.
 pros::Motor toggleMechanism(0);
