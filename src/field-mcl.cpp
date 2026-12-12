@@ -4,6 +4,7 @@
 #include "rw/utils.h"       // distanceResetPosition, beamToWall, localToGlobal, degToRad
 #include <algorithm>   // std::swap
 #include <cmath>
+#include <vector>
 
 // =====================================================================
 //   FIELD-AWARE MCL
@@ -16,12 +17,22 @@
 //   2. ...the beam (it widens about 12 degrees each side) is checked against every field element below
 //   3. a reading that would move the position more than distance_reset_max_jump is skipped (like the resets)
 // Turn it on with use_mcl in src/rw-config.cpp (src/rw-user.cpp starts this instead of RW's startMcl).
+//
+// MOTOR ENCODER SLIP CHECK (2026-12-11, no tracking wheels any more): odometry, and so MCL's particles, move by the
+// drive motor encoders. When the wheels slip (hard starts, pushing into the loader / a goal, scrubbing in turns, a bump)
+// the encoders count movement that didn't happen. Every 30 msec this compares the turn the drive's encoders measured
+// (all 3 motors on each side, averaged) with the turn the IMU measured. Normally they agree (once their ratio has been
+// learned: wheels always scrub a little in turns); when they don't, the wheels slipped by about that many inches, and
+// MCL spreads its particles by that much so the distance sensors can pull the position back sooner.
+// The brain screen shows it ("slip": total inches of slip seen since startup).
 
 
 // RW's MCL state (rw/motor-control.cpp; not in RW's headers)
 extern double odom_motion_x, odom_motion_y;   // raw odometry movement, never changed by resets or MCL
 extern bool mcl_recenter;                     // set by setPose() / distance resets: start the particles there
 extern double field_half_size;
+
+double mcl_slip_in = 0;   // total inches of wheel slip the motor encoder check has seen since startup
 
 namespace {
 
@@ -34,6 +45,29 @@ constexpr double MCL_CORNER_MARGIN = 6.0;
 constexpr double MCL_MAX_SPEED_IPS = 20.0;
 constexpr double MCL_MAX_TURN_DPS = 90.0;
 volatile bool mcl_paused = false;      // pauseFieldMcl(): follows odometry, corrects nothing
+
+// Motor encoder slip check (see the top of this file)
+constexpr double SLIP_NOISE_GAIN = 1.0;    // particles spread (1 sigma) by this many times the inches of slip
+constexpr double SLIP_MIN_DEG = 0.25;      // per 30 msec: a disagreement smaller than this is just sensor noise
+constexpr double SLIP_LEARN_MIN_DEG = 1.0; // the encoder / IMU turn ratio is only learned from steps that turn this much
+
+// Change in the average of a drive side's motor encoders (degrees) since the last call. Motors that don't answer
+// (unplugged: PROS_ERR_F) are left out; if none answer it's 0.
+double sideDeltaDeg(pros::MotorGroup& side, std::vector<double>& last) {
+    const std::vector<double> now = side.get_position_all();
+    if (last.size() != now.size()) last.assign(now.size(), NAN);
+    double sum = 0;
+    int count = 0;
+    for (size_t i = 0; i < now.size(); i++) {
+        const bool ok = std::isfinite(now[i]) && std::fabs(now[i]) < 1e8;
+        if (ok && std::isfinite(last[i])) {
+            sum += now[i] - last[i];
+            count++;
+        }
+        last[i] = ok ? now[i] : NAN;
+    }
+    return count > 0 ? sum / count : 0.0;
+}
 constexpr double BEAM_SPREAD = 0.21;   // tan(12 deg): how much wider the beam gets per inch it travels
 constexpr double BEAM_SPARE = 1.0;     // extra room around each element
 
@@ -79,11 +113,18 @@ void fieldMclThread() {
     }
     double last_motion_x = odom_motion_x, last_motion_y = odom_motion_y, last_heading = getInertialHeading();
     double moved_since_correct = 0;
+    // Motor encoder slip check
+    std::vector<double> last_left, last_right;
+    sideDeltaDeg(left_chassis, last_left);
+    sideDeltaDeg(right_chassis, last_right);
+    double turn_ratio = 1.0;   // IMU turn / encoder turn, learned while it drives (wheels scrub a little in turns)
 
     const hw::DistanceSensor sensors[4] = {hw::front_distance, hw::right_distance, hw::back_distance, hw::left_distance};
     const double sensor_x[4] = {front_sensor_offsetX, right_sensor_offsetX, back_sensor_offsetX, left_sensor_offsetX};
     const double sensor_y[4] = {front_sensor_offsetY, right_sensor_offsetY, back_sensor_offsetY, left_sensor_offsetY};
     const double sensor_angle[4] = {0, 90, 180, 270};
+    const double sensor_scale[4] = {distanceScale(front_sensor), distanceScale(right_sensor), distanceScale(back_sensor),
+                                    distanceScale(left_sensor)};
     uint32_t last_stamp[4] = {0, 0, 0, 0};
     double last_reading[4] = {-1, -1, -1, -1};
 
@@ -114,6 +155,25 @@ void fieldMclThread() {
             mclPredict(delta_x, delta_y, delta_heading);
             moved_since_correct += std::hypot(delta_x, delta_y) + std::fabs(delta_heading) * 0.05;
 
+            // Motor encoder slip check: the turn the encoders saw vs the turn the IMU saw
+            const double left_in = sideDeltaDeg(left_chassis, last_left) * wheel_distance_in / 360.0;
+            const double right_in = sideDeltaDeg(right_chassis, last_right) * wheel_distance_in / 360.0;
+            const double wheel_turn_deg = (left_in - right_in) / distance_between_wheels * 180.0 / M_PI;
+            if (std::fabs(wheel_turn_deg) > SLIP_LEARN_MIN_DEG && std::fabs(delta_heading) > SLIP_LEARN_MIN_DEG * 0.5) {
+                const double r = delta_heading / wheel_turn_deg;
+                if (r > 0.5 && r < 1.5) turn_ratio = 0.99 * turn_ratio + 0.01 * r;
+            }
+            const double slip_deg = std::fabs(wheel_turn_deg * turn_ratio - delta_heading) - SLIP_MIN_DEG;
+            if (slip_deg > 0) {
+                const double slip_in = slip_deg * M_PI / 180.0 * distance_between_wheels / 2.0;   // at the wheels
+                mcl_slip_in += slip_in;
+                // RW's mclPredict spreads the particles by 0.01 + 0.004 * |heading change| inches when nothing moved,
+                // so this spreads them by SLIP_NOISE_GAIN * slip_in without moving them
+                const double sigma = SLIP_NOISE_GAIN * slip_in;
+                if (sigma > 0.01) mclPredict(0, 0, (sigma - 0.01) / 0.004);
+                moved_since_correct += slip_in;   // (a slip counts as movement: MCL may correct straight away)
+            }
+
             // Readings lag behind, so compare them with where odometry says the robot was back then
             int delay_ticks = (int)std::fmin(std::fmax(std::round(distance_sensor_delay_msec / 10.0), 0), history_size - 1);
             int then = ((tick - delay_ticks) % history_size + history_size) % history_size;
@@ -125,7 +185,7 @@ void fieldMclThread() {
             int count = 0;
             for (int i = 0; i < 4; i++) {
                 if (!hw::distanceInstalled(sensors[i]) || !hw::distanceDetected(sensors[i])) continue;
-                double reading_in = hw::distanceInches(sensors[i]) * distance_sensor_scale;
+                double reading_in = hw::distanceInches(sensors[i]) * sensor_scale[i];
                 uint32_t stamp = hw::distanceTimestamp(sensors[i]);
                 bool repeat = stamp == last_stamp[i] || reading_in == last_reading[i];
                 last_stamp[i] = stamp;
@@ -186,12 +246,14 @@ void fieldMclThread() {
 // Each sensor uses the median of 3 fresh readings (it waits up to 120 msec for them; they update about every 33 msec),
 // so one noisy reading can't move it.
 // Returns how many sensors reset X or Y. Only does anything when use_distance_resets is on.
-int fieldAwareReset(double maxJump) {
+int fieldAwareReset(double maxJump, double maxSpread) {
     if (!use_distance_resets) return 0;
     const hw::DistanceSensor sensors[4] = {hw::front_distance, hw::right_distance, hw::back_distance, hw::left_distance};
     const double sensor_x[4] = {front_sensor_offsetX, right_sensor_offsetX, back_sensor_offsetX, left_sensor_offsetX};
     const double sensor_y[4] = {front_sensor_offsetY, right_sensor_offsetY, back_sensor_offsetY, left_sensor_offsetY};
     const double sensor_angle[4] = {0, 90, 180, 270};
+    const double sensor_scale[4] = {distanceScale(front_sensor), distanceScale(right_sensor), distanceScale(back_sensor),
+                                    distanceScale(left_sensor)};
 
     // Up to 3 fresh readings per sensor
     double readings[4][3];
@@ -210,7 +272,7 @@ int fieldAwareReset(double maxJump) {
             uint32_t stamp = hw::distanceTimestamp(sensors[i]);
             if (stamp == stamps[i]) continue;
             stamps[i] = stamp;
-            readings[i][counts[i]++] = hw::distanceInches(sensors[i]) * distance_sensor_scale;
+            readings[i][counts[i]++] = hw::distanceInches(sensors[i]) * sensor_scale[i];
         }
         hw::sleepMsec(10);
     }
@@ -224,6 +286,10 @@ int fieldAwareReset(double maxJump) {
             if (r[0] > r[1]) std::swap(r[0], r[1]);
             if (r[1] > r[2]) std::swap(r[1], r[2]);
             if (r[0] > r[1]) std::swap(r[0], r[1]);
+        }
+        if (maxSpread > 0) {   // all 3 readings must agree (one bad reading can be the median of three)
+            if (counts[i] < 3) continue;
+            if (r[2] - r[0] > maxSpread) continue;   // (sorted: r[0] smallest, r[2] largest)
         }
         double reading_in = counts[i] == 3 ? r[1] : (counts[i] == 2 ? 0.5 * (r[0] + r[1]) : r[0]);
         if (reading_in < 1.5 || reading_in > mcl_max_range) continue;

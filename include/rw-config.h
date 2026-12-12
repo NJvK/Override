@@ -7,6 +7,10 @@
 // Localization switches (src/rw-config.cpp, LOCALIZATION block)
 extern bool use_mcl;
 extern bool use_distance_resets;
+// Each distance sensor's own reading correction (src/rw-config.cpp), and the full scale for one sensor
+// (distance_sensor_scale x its own)
+extern double front_sensor_scale, right_sensor_scale, back_sensor_scale, left_sensor_scale;
+double distanceScale(const pros::Distance& sensor);
 
 // Tuning tools, picked in runAutonomous() (src/rw-user.cpp) like the autons.
 // What each one shows and tunes: the top of src/tuning.cpp.

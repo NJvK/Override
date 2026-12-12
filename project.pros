@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "RWCODE",
+    "project_name": "RWCODE_SKILLS",
     "target": "v5",
     "templates": {
       "RW-Template": {

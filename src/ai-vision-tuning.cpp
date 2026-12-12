@@ -196,6 +196,7 @@ const char* cupState(const CupLook& look) { return look.sure() ? "CUP" : (look.c
 void ownTheController(const char* name) {
     ac::setRouteFrame(false, false);
     ac::coreStart(name, 3600000);
+    ac::clawOff();   // (routes start with the claw opening; this tool doesn't use it)
     ac::showStatusOnController(false);
 }
 }  // namespace

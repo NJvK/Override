@@ -74,7 +74,7 @@ constexpr int LIFT_ZERO_STALL_MS = 200;         // must stay stopped this long b
 // =====================================================================
 
 // The flipper is switched off whenever the lift is at or above this height (its max), in the autons and in driver
-// control. 340 = just under the skills start's lift-up (SK_TOGGLE_LIFT_DEG 350). To set it to the real max: run
+// control. 340 = just under the lift's top (the skills start used to lift to 350). To set it to the real max: run
 // "Lift Readout", lift it by hand to the top, and put the number here (a few degrees under it).
 constexpr double LIFT_FLIPPER_OFF_DEG = 340.0;
 
@@ -110,7 +110,7 @@ double getStackAimExtra(double height);
 
 // CLAW camera: the AI Vision sensor in the middle of the claw, behind the red gears (pins / cups only; the gears block the
 // bottom third of its picture). The autons line pins up with the claw with it; the brain screen shows what it sees.
-constexpr int AI_VISION_PORT = 5;
+constexpr int AI_VISION_PORT = 0;   // 2026-12-11: no AI Vision sensors on the robot any more (was 5)
 // Cups the model is less sure about than this are ignored (every auton's camera aiming, the Claw Cam / Field Cam /
 // Vision Pickup tools, and greyed out on the brain screen). 0 = use everything. Claw Cam 2026-11-23: real cups,
 // stacks and matchloads never scored under 62 (lo), so 55 leaves some room. (Score alone doesn't catch the gears:
@@ -119,7 +119,7 @@ constexpr int AI_VISION_MIN_SCORE = 55;
 // FIELD camera: the second AI Vision sensor, low at the front-right corner of the chassis, turned a little inward. It sees
 // pins / cups and the AprilTags on the goals: the autons line up every goal approach on the tags and find pins with it from
 // further out than the claw camera (include/auton-core.hpp, AI VISION block). The brain screen shows what it sees.
-constexpr int GOAL_VISION_PORT = 21;
+constexpr int GOAL_VISION_PORT = 0;   // 2026-12-11: removed (was 21; 21 is the claw now)
 constexpr double GOAL_TAG_SIZE_IN = 2.0;         // the tag's black square, edge to edge (inches): about 2". The distance the
                                                  // brain screen shows scales with it, so check it against a tape measure
 

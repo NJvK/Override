@@ -12,3 +12,6 @@ sim/out/
 
 # macOS
 .DS_Store
+.claude/settings.local.json
+.claude/.last-build
+.claude/last-build.log

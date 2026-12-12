@@ -519,6 +519,7 @@ bool runAutoTune() {
     const double oldH = horizontal_tracker_dist_from_center, oldV = vertical_tracker_dist_from_center;
     setRouteFrame(false, false);
     coreStart("auto tune", 3600000);
+    clawOff();   // (routes start with the claw opening; this tool doesn't use it)
     showStatusOnController(false);
     pauseFieldMcl(true);   // runs anywhere on the field: MCL would pull it toward walls that aren't where it thinks
     liftDown();

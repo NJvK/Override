@@ -171,8 +171,9 @@ inline constexpr int FP_CLAW_HOLD_MV = 2000;            // hold squeeze (same as
 inline constexpr double FP_CLAW_OPEN_DIST = 18.0;       // claw starts opening this many inches before a pin
 inline constexpr double FP_GRAB_TOLERANCE = 3.0;        // claw closes when the pin is this close to the middle of the claw
 inline constexpr double FP_CLAW_OFF_AFTER_BACK_IN = 5.0;   // claw motor off once it has backed this far from the goal
-inline constexpr int FP_FLIP_RPM = 110;                 // flipper up (flipping), same as FLIPPER_RPM in main.cpp
-inline constexpr int FP_FLIP_DOWN_RPM = 50;             // flipper back down
+// 2026-12-10: max speed (was 110 rpm up / 50 rpm down), same as FLIPPER_MV / FLIPPER_DOWN_MV in main.cpp
+inline constexpr int FP_FLIP_MV = 12000;                // flipper up (flipping), millivolts (12000 = full)
+inline constexpr int FP_FLIP_DOWN_MV = 12000;           // flipper back down
 inline constexpr double FP_FLIPPER_STALL_DEG = 5.0;     // going down: moved less than this...
 inline constexpr int FP_FLIPPER_STALL_MS = 500;         // ...for this long = it's home, motor off
 inline constexpr int FP_FLIPPER_DOWN_MAX_MS = 2000;
@@ -413,6 +414,11 @@ void clawCloseAgain();   // restarts the full-speed squeeze
 void clawOff();
 // true = once closing, the claw stays at full speed until it's opened or turned off (no drop to FP_CLAW_HOLD_MV)
 void clawKeepRunning(bool on);
+// Claw squeezing gently at this many millivolts (instead of full speed), e.g. once a pin is held. Opening, closing or
+// turning it off changes it as usual.
+void clawHold(int millivolts);
+// liftDown(), but lowering at this fraction of full power while it's high (1 = liftDown())
+void liftDownAt(double fraction);
 bool clawHolding();      // closing or on its hold
 void flipperUp();        // flips (and the intake runs while it's up)
 void flipperDown();
@@ -455,6 +461,8 @@ bool lookForGoalTag(double goalX, double goalY, int tagId, int ms, double window
 //   SERVICE
 // =====================================================================
 void service();          // runs every 10 ms while the robot drives or waits
+// Does `action` once, `ms` from now, whatever the route is doing then (run by service(); coreStart() clears them)
+void doAfter(int ms, std::function<void()> action);
 bool waitMs(int ms);     // waits while everything keeps running. false = time is up
 
 // =====================================================================

@@ -122,12 +122,12 @@ void drawFrame() {
 }
 
 void drawPose() {
-    char text[64];
+    char text[96];
     std::snprintf(text, sizeof(text), "X %7.1f  Y %7.1f  H %6.1f", x_pos, y_pos, getInertialHeading());
     line(8, 24, true, WHITE, text);
     if (mcl_running) {
-        std::snprintf(text, sizeof(text), "MCL on   spread %.1f in   %.1f ms   (MCL x %.1f  y %.1f)", mcl_spread, mcl_cycle_msec,
-                      mcl_x, mcl_y);
+        std::snprintf(text, sizeof(text), "MCL spread %.1f in  %.1f ms  slip %.0f in  (MCL x %.1f y %.1f)", mcl_spread,
+                      mcl_cycle_msec, mcl_slip_in, mcl_x, mcl_y);
         line(8, 46, false, GREEN, text);
     } else {
         line(8, 46, false, GREY, use_mcl ? "MCL starting..." : "MCL off (use_mcl in src/rw-config.cpp)");

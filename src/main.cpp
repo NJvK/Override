@@ -50,7 +50,7 @@ constexpr int DR4B_ROTATION_PORT = 4;
 pros::Rotation dr4bRotation(DR4B_ROTATION_PORT);
 
 // Other mechanisms
-pros::Motor claw(-9);
+pros::Motor claw(-21);   // 2026-12-11: port 21 (was 9), still reversed
 // Toggle mechanism: not on the robot any more. Its driver code is gone; this one line stays only because the
 // autons (skillsauto.cpp) still use the name. Port 0 = dummy port (no real device), so it never touches a real port.
 pros::Motor toggleMechanism(0);
@@ -60,15 +60,16 @@ constexpr int INTAKE_VOLTAGE = 12000;      // intake power when on (12000 = full
 //   Hold A:    flips forward and keeps pushing there for as long as A is held (even against its stop).
 //   Release A: goes back down to the intake position, then turns off once it has been stuck on its stop
 //              for FLIPPER_RETURN_STALL_MS (it can't move any more = it's home).
-// move_velocity() uses as much power as it needs (up to full) to keep its speed, so it pushes through
-// instead of getting stuck.
-constexpr int FLIPPER_PORT = 3;
+// Every flipper move is full power (12 V = the half motor's top speed, ~200 rpm), so it flips as fast as it can and
+// pushes through instead of getting stuck.
+constexpr int FLIPPER_PORT = 6;   // 2026-12-11: port 6 (was 3, then 5)
 pros::Motor flipper(-FLIPPER_PORT);         // reversed; use FLIPPER_PORT (no minus) to flip it back
-constexpr int FLIPPER_RPM = 110;            // flipper speed going up / flipping (rpm). Auton uses the same (FP_FLIP_RPM in fourpin.cpp)
-constexpr int FLIPPER_DOWN_RPM = 75;        // flipper speed going back down to the intake position (rpm)
+// 2026-12-10: max speed. Was 110 rpm up / 75 rpm down. The autons use the same (FP_FLIP_MV in include/auton-core.hpp)
+constexpr int FLIPPER_MV = 12000;           // flipper power going up / flipping (millivolts, 12000 = full)
+constexpr int FLIPPER_DOWN_MV = 12000;      // flipper power going back down to the intake position
 // Manual override (if it jams): hold DOWN arrow = force it down, hold UP arrow = force it up, at this speed.
 // Let go and it stops (off); A works normally again after.
-constexpr int FLIPPER_OVERRIDE_RPM = 200;   // full speed for the half motor
+constexpr int FLIPPER_OVERRIDE_MV = 12000;  // full power
 // "Stuck" = the motor turned less than FLIPPER_STALL_DEG since the last time it moved
 constexpr double FLIPPER_STALL_DEG = 5.0;   // motor degrees
 constexpr int FLIPPER_RETURN_STALL_MS = 500;   // stuck this long on the way back = home: turn off
@@ -76,6 +77,9 @@ constexpr int FLIPPER_RETURN_STALL_MS = 500;   // stuck this long on the way bac
 // Voltage, not speed: once the claw stalls on a pin it only pushes this hard. On a speed
 // command, a stalled motor goes to full power trying to reach its speed.
 constexpr int CLAW_HOLD_VOLTAGE = 2000;
+// (2026-12-11: the claw no longer opens by itself at the start: not when the program starts, not at the start of
+// driver control, not at the start of an auton)
+static bool autonRan = false;   // an auton has run since the program started
 
 // =====================================================================
 //                     SCORING HEIGHTS (the autons use these)
@@ -649,6 +653,8 @@ static bool driverScreenOn() {
 
 // Initialize
 void initialize() {
+    // (2026-12-11: the claw no longer opens when the program starts)
+
     // RW: calibrates the IMU (keep the robot still ~2 s), starts odometry (+ MCL if it's on in
     // src/rw-config.cpp). Replaces chassis.calibrate(). Also starts the controller screen.
     runPreAutonomous();
@@ -688,7 +694,7 @@ void initialize() {
                 // Raw readings times distance_sensor_scale, same numbers as the "Sensors + MCL" tool
                 auto inches = [](pros::Distance& sensor) {
                     int32_t mm = sensor.get();
-                    return (mm > 0 && mm < 9999) ? mm / 25.4 * distance_sensor_scale : -1.0;
+                    return (mm > 0 && mm < 9999) ? mm / 25.4 * distanceScale(sensor) : -1.0;
                 };
                 pros::Distance& a = secondLine ? back_sensor : front_sensor;
                 pros::Distance& b = secondLine ? left_sensor : right_sensor;
@@ -720,6 +726,7 @@ void disabled() {}
 
 // Autonomous: field control / a competition switch starts it (or a Timed Run)
 void autonomous() {
+    autonRan = true;
     dr4bSlewDown = DR4B_AUTON_SLEW_DOWN;   // lift lowers a little slower in auton
 
     // Runs the auton uncommented in runAutonomous() (src/rw-user.cpp)
@@ -750,13 +757,24 @@ static void driverSetup() {
 }
 
 // Driver control
+// true = driver control runs the auton instead (the one picked in runAutonomous(), src/rw-user.cpp), once, and the
+// controller doesn't drive at all: for testing an auton by just running the program (no competition switch needed).
+// SET IT BACK TO false BEFORE A MATCH: in a match, driver control would run the auton again instead of letting you drive.
+constexpr bool OPCONTROL_RUNS_AUTON = true;
+
 void opcontrol() {
+    if (OPCONTROL_RUNS_AUTON) {
+        autonomous();
+        while (true) pros::delay(100);   // then nothing: no driver control
+    }
     // Driver control owns controller lines 1 and 2 from here
     driverActive = true;
     driverSetup();
 
     // Claw keeps spinning forward after R1 until R2 is used
     bool clawHolding = false;
+    // Claw opens at the start (unless an auton ran first), until this time or until R1 / R2 is used
+
     // Intake: X = forward on / off, B = reverse on / off (starts off). 1 = forward, -1 = reverse, 0 = off.
     // Letting go of A (after a flip) also turns it off.
     int intakeDirection = 0;
@@ -1120,7 +1138,7 @@ void opcontrol() {
                 // Manual override: full speed while held, beats A. Let go = stop.
                 // UP spins the flipper forward, so the intake spins forward with it (off again when UP is let go).
                 flipperReturning = false;
-                flipper.move_velocity(downHeld ? -FLIPPER_OVERRIDE_RPM : FLIPPER_OVERRIDE_RPM);
+                flipper.move_voltage(downHeld ? -FLIPPER_OVERRIDE_MV : FLIPPER_OVERRIDE_MV);
                 if (upHeld && !downHeld) intakeDirection = 1;
             } else if (flipperOverriding) {
                 // Override just let go: stop, then back to normal A control next loop
@@ -1130,7 +1148,7 @@ void opcontrol() {
                 // Flip forward and keep pushing while A is held (never turns off here, even when stalled).
                 // The intake spins forward with it; letting go of A turns it off (below).
                 flipperReturning = false;
-                flipper.move_velocity(FLIPPER_RPM);
+                flipper.move_voltage(FLIPPER_MV);
                 intakeDirection = 1;
             } else {
                 if (aWasHeld) {
@@ -1142,7 +1160,7 @@ void opcontrol() {
                 }
 
                 if (flipperReturning) {
-                    flipper.move_velocity(-FLIPPER_DOWN_RPM);
+                    flipper.move_voltage(-FLIPPER_DOWN_MV);
 
                     // Home once it hasn't moved FLIPPER_STALL_DEG for FLIPPER_RETURN_STALL_MS
                     double pos = flipper.get_position();

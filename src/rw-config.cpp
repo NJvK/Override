@@ -25,14 +25,18 @@ pros::Imu inertial_sensor(17);   // IMU_PORT in main.cpp
 // Same ports/directions as ODOM_HORIZONTAL_PORT / ODOM_VERTICAL_PORT in main.cpp.
 // RW may count directions differently from LemLib: run "Odom Test" (or push the robot by hand) and check
 // that pushing forward raises Y and pushing to the robot's right raises X. If one goes the wrong way, flip that sign.
-pros::Rotation horizontal_tracker(-13);
-// 2026-12-06 push test: 2 tiles forward read Y -51.1 (the wheel counts backwards since it was remounted): -21 -> 21
-pros::Rotation vertical_tracker(21);
+// 2026-12-11: no tracking wheels on the robot any more (using_*_tracker = false below), so these are on port 0 (no
+// device): RW needs the names, nothing reads them. Port 13 is the front distance sensor now. (Were -13 and 21.)
+pros::Rotation horizontal_tracker(0);
+pros::Rotation vertical_tracker(0);
 
 // Distance sensors for MCL and distance resets, one facing each way. TODO: set the real ports when they're
 // mounted (see LOCALIZATION below). For now they're on FREE ports so they can't clash with anything.
-// (Ports in use: 1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 14, 17, 19, 20. Free: 6, 8, 15, 16, 18, 21.)
-pros::Distance front_sensor(6);
+// (2026-12-11, ports the code uses: drive 1, 10, 11, 12, 19, 20 / lift motor 2, lift rotation 4 / flipper 6 / intake 7 /
+// claw 21 / IMU 17 / distance sensors 13 (front), 15 (left), 16 (back), 18 (right). No tracking wheels or AI Vision
+// sensors on the robot any more (their objects are on port 0).)
+// 2026-12-11: the front sensor is on port 13 (it was set to 6 and read nothing)
+pros::Distance front_sensor(13);
 pros::Distance left_sensor(15);
 pros::Distance right_sensor(18);
 pros::Distance back_sensor(16);
@@ -51,7 +55,9 @@ double distance_between_wheels = 12.6;     // measured: middle of the left wheel
 // (X-drive: also * 0.707, see the docs: Guide > Drive Types)
 // 600 rpm (blue) motors geared to 450 rpm at the wheel (DRIVE_WHEEL_RPM = 450) = 36:48, 2.75" drive wheels
 // * 24 / 23.6: a 24" push read L 23.7 / R 23.5 in Odom Check, so the encoders counted 1.7% short
-double wheel_distance_in = (36.0 / 48.0) * 2.75 * M_PI * (24.0 / 23.6);
+// * 48 / 48.3: 2026-12-11 (no tracking wheels, so this is the only distance measurement now): three 48" tape pushes read
+//   Y / mot 48.4, 48.2, 48.3, so the encoders counted 0.6% long
+double wheel_distance_in = (36.0 / 48.0) * 2.75 * M_PI * (24.0 / 23.6) * (48.0 / 48.3);
 
 // PID Constants for movement
 // distance_* : Linear PID for straight driving
@@ -81,7 +87,7 @@ double heading_correction_kp = 1.2, heading_correction_ki = 0, heading_correctio
 // 2026-12-10: BOTH TRACKING WHEELS TAKEN OFF THE ROBOT. Position now comes from the drive motors (forward distance,
 // wheel_distance_in above) and the IMU (heading). Sideways slides (bumps, a wheel slipping sideways) aren't seen:
 // MCL (use_mcl, distance sensors) is what corrects them. The offsets / diameters below are no longer used.
-// (Ports 13 and 21 are free now: the two Rotation lines above can stay, nothing reads them.)
+// (The two Rotation lines above are on port 0 now: RW needs the names, nothing reads them.)
 bool using_horizontal_tracker = false;  // was the horizontal tracking wheel on port 13
 bool using_vertical_tracker = false;    // was the vertical tracking wheel on port 21
 
@@ -170,9 +176,11 @@ bool dir_change_end = true;     // Less accel/decel due to expecting direction c
 double min_output = 10; // Minimum output voltage to motors while chaining movements
 
 // Maximum allowed change in voltage output per 10 msec during movement
-double max_slew_accel_fwd = 24;
+// 2026-12-11: the autons drive 1.5x faster, so they speed up gradually (no tipping): at most 1.2 V more per 10 msec,
+// 0 -> 12 V in 0.1 s (was 24 = no limit). Slowing down isn't limited (that makes it overshoot).
+double max_slew_accel_fwd = 1.2;
 double max_slew_decel_fwd = 24;
-double max_slew_accel_rev = 24;
+double max_slew_accel_rev = 1.2;
 double max_slew_decel_rev = 24;
 
 // Prevents too much slipping during boomerang movements
@@ -189,7 +197,8 @@ double chase_power = 2;
 // Find yours with measureImuScale(), 1.0 = no correction
 // Measured 2026-11-23 with the "IMU Scale" tool, 10 turns by hand, 3 runs: 1.00315 / 1.00453 / 1.00387 -> average
 // (was 1.0023)
-double imu_scale = 1.00385;
+// Re-measured 2026-12-11, 3 runs: 1.00321 / 1.00384 / 1.00411 -> average 1.00372 (0.05 degrees per turn from before)
+double imu_scale = 1.00372;
 
 // End a motion early once the robot has been stuck (not moving or turning) for this long, in msec.
 // Saves time if the robot gets caught on something. 0 = off.
@@ -222,6 +231,26 @@ double distance_sensor_delay_msec = 40;
 // To measure yours: put the robot a tape-measured distance from a wall (2-4 ft), then use
 // (measured distance) / (what the sensor reads). 1.0 = no correction
 double distance_sensor_scale = 1.0;   // checked 2026-11-28 with Sensors + MCL: F / R / B / L all matched a tape measure
+// Each sensor's own correction, on top of distance_sensor_scale (the field-aware MCL, the distance resets the autons do,
+// and the readouts use these; RW's own localizeWithWalls() only uses distance_sensor_scale). = tape / reading.
+// 2026-12-11, each a tape-measured 36" from a wall in Sensors + MCL: F 36.3, R 36.6, B 36.5, L 37.0
+double front_sensor_scale = 36.0 / 36.3;
+double right_sensor_scale = 36.0 / 36.6;
+double back_sensor_scale = 36.0 / 36.5;
+double left_sensor_scale = 36.0 / 37.0;
+// The scale for one of the four sensors (1 for anything else)
+double distanceScale(const pros::Distance& sensor) {
+#ifdef RW_SIM_PROS
+    (void)sensor;
+    return 1.0;   // the simulator's sensors read the true distance
+#endif
+    double own = 1.0;
+    if (&sensor == &front_sensor) own = front_sensor_scale;
+    else if (&sensor == &right_sensor) own = right_sensor_scale;
+    else if (&sensor == &back_sensor) own = back_sensor_scale;
+    else if (&sensor == &left_sensor) own = left_sensor_scale;
+    return distance_sensor_scale * own;
+}
 
 // Motion profiles and path following (driveProfiled, turnProfiled, followPath, followPathRamsete).
 // These use a model of your drive: drive_kS = volts to start moving, drive_kV = volts per in/s,
@@ -230,9 +259,13 @@ double distance_sensor_scale = 1.0;   // checked 2026-11-28 with Sensors + MCL: 
 // Measured 2026-11-28 with the "Feedforward" tool, 3 runs averaged: kS 0.872 / 0.826 / 0.808,
 // kV 0.1632 / 0.1647 / 0.1650. kA from the 3rd run only (the first two came out 0: the tool's kA measurement was
 // redone, it now times the 9 V steps' rise to 63% of top speed: ~200 ms).
-double drive_kS = 0.835;
-double drive_kV = 0.1643;
-double drive_kA = 0.0326;
+// Re-measured 2026-12-11 (after the friction fix), 3 runs: kS 0.348 / -0.101 / -0.164, kV 0.1654 / 0.173 / 0.174,
+// kA 0.0308 / 0.0331 / 0.0331. kS and kV trade off against each other run to run (a lower kS comes with a higher kV);
+// at 50 in/s all three runs agree on ~8.57 V, and so does the average used here. (kS dropped a lot: less friction.)
+// (Before the friction fix: kS 0.835, kV 0.1643, kA 0.0326.)
+double drive_kS = 0.028;
+double drive_kV = 0.1708;
+double drive_kA = 0.0323;
 double drive_motor_rpm = 600;          // Drive motor cartridge: 600 (blue), 200 (green), 100 (red)  (yours: blue 600, geared to 450 above)
 double profile_max_speed = 0;          // Top speed (in/s, 0 = 80% of the drive's top speed)
 double profile_max_accel = 100;        // Speed up / slow down rate (in/s^2): lower if the wheels slip

@@ -19,6 +19,9 @@ constexpr int SETTLE_MAX_MS = 300;
 // TURN_GLIDE_DPS, instead of waiting for RW's turn to settle exactly: the next drive straightens out the last bit.
 constexpr double TURN_GLIDE_DEG = 2.0;
 constexpr double TURN_GLIDE_DPS = 120.0;
+// A path that sets off more than this far (degrees) from where the robot faces turns it on the spot first; less, and the
+// path follower just arcs onto it
+constexpr double PATH_TURN_FIRST_DEG = 35.0;
 
 enum class Kind { point, turn, swing, straight, curve, path };
 
@@ -45,7 +48,18 @@ struct Trigger {
     std::function<void()> action;
 } trigger;
 
+// duringNextDrive(): runs every loop (10 msec) of the next drive
+std::function<void()> duringDrive;
+
+// whenNearLater(): like whenNear(), but stays armed over as many drives as it takes (only does it once it's close)
+Trigger laterTrigger;
+
 void checkTrigger(bool moveOver) {
+    if (laterTrigger.armed &&
+        std::hypot(x_pos - laterTrigger.at.x, y_pos - laterTrigger.at.y) < laterTrigger.radius) {
+        laterTrigger.armed = false;
+        laterTrigger.action();
+    }
     if (!trigger.armed) return;
     if (moveOver || std::hypot(x_pos - trigger.at.x, y_pos - trigger.at.y) < trigger.radius) {
         trigger.armed = false;
@@ -56,10 +70,10 @@ void checkTrigger(bool moveOver) {
 void runPending() {
     const Move m = pending;
     switch (m.kind) {
-        case Kind::point: ::moveToPoint(m.x, m.y, m.dir, m.timeoutMs, true, m.volts); break;
+        case Kind::point: ::moveToPoint(m.x, m.y, m.dir, m.timeoutMs, !m.keepMoving, m.volts); break;
         case Kind::turn: ::turnToAngle(m.heading, m.timeoutMs, true, m.volts); break;
         case Kind::swing: ::swing(m.heading, m.dir, m.timeoutMs, true, m.volts); break;
-        case Kind::straight: ::driveTo(m.inches, m.timeoutMs, true, m.volts); break;
+        case Kind::straight: ::driveTo(m.inches, m.timeoutMs, !m.keepMoving, m.volts); break;
         case Kind::curve: ::boomerang(m.x, m.y, m.dir, m.heading, m.lead, m.timeoutMs, true, m.volts); break;
         case Kind::path: ::followPath(m.path, m.timeoutMs, m.dir < 0, !m.keepMoving, m.ips, m.lookahead); break;
     }
@@ -78,7 +92,10 @@ bool run(const Move& m, const char* what) {
     const bool drives = m.kind != Kind::turn;   // whenNear() waits for the next DRIVE (turns in place don't count)
     bool glided = false;
     while (::isMotionRunning()) {
-        if (drives) checkTrigger(false);
+        if (drives) {
+            checkTrigger(false);
+            if (duringDrive) duringDrive();
+        }
         if (m.kind == Kind::turn && !glided) {
             double err = std::fmod(m.heading - getInertialHeading(), 360.0);
             if (err > 180) err -= 360;
@@ -92,7 +109,10 @@ bool run(const Move& m, const char* what) {
         if (timeUp()) ::cancelMotion();   // (every loop: a cancel sent before RW starts the move would be lost)
         pros::delay(10);
     }
-    if (drives) checkTrigger(true);
+    if (drives) {
+        checkTrigger(true);
+        duringDrive = nullptr;
+    }
     // RW's moveToPoint ends as it crosses the target, still rolling, and the next move starts on coast: the robot then
     // slides a few inches into the next turn. So after a drive it holds the brakes until it has really stopped.
     if (m.kind != Kind::turn && m.kind != Kind::swing && !m.keepMoving) {
@@ -112,10 +132,11 @@ bool run(const Move& m, const char* what) {
     return !timeUp();
 }
 
-bool toPoint(double x, double y, int dir, int timeoutMs, double speed) {
+bool toPoint(double x, double y, int dir, int timeoutMs, double speed, bool keepMoving = false) {
     const Vec f = toField({x, y});
     Move m;
     m.kind = Kind::point;
+    m.keepMoving = keepMoving;
     m.x = f.x;
     m.y = f.y;
     m.dir = dir;
@@ -194,7 +215,7 @@ bool pathThrough(std::initializer_list<Vec> points, int dir, int timeoutMs, doub
         double off = std::fmod(startHeading - getInertialHeading(), 360.0);
         if (off > 180) off -= 360;
         if (off < -180) off += 360;
-        if (std::fabs(off) > 25 && !turnField(startHeading, 1000, 100, "  (turn to start the path)")) return false;
+        if (std::fabs(off) > PATH_TURN_FIRST_DEG && !turnField(startHeading, 1000, 100, "  (turn to start the path)")) return false;
     }
     wp.front() = Waypoint(x_pos, y_pos);   // (where the turn left it)
     Move m;
@@ -221,7 +242,9 @@ bool waitUntil(bool (*done)(double), double deg, int maxMs) {
 
 }  // namespace
 
-bool moveTo(double x, double y, int timeoutMs, double speed) { return toPoint(x, y, 1, timeoutMs, speed); }
+bool moveTo(double x, double y, int timeoutMs, double speed, bool keepMoving) {
+    return toPoint(x, y, 1, timeoutMs, speed, keepMoving);
+}
 bool moveBackTo(double x, double y, int timeoutMs, double speed) { return toPoint(x, y, -1, timeoutMs, speed); }
 
 bool turnTo(double heading, int timeoutMs, double speed) {
@@ -262,6 +285,15 @@ bool curveBackTo(double x, double y, double heading, int timeoutMs, double speed
     return curve(x, y, heading, -1, timeoutMs, speed, lead);
 }
 
+void duringNextDrive(std::function<void()> action) { duringDrive = std::move(action); }
+
+void whenNearLater(double x, double y, double radius, std::function<void()> action) {
+    laterTrigger.at = toField({x, y});
+    laterTrigger.radius = radius;
+    laterTrigger.action = std::move(action);
+    laterTrigger.armed = true;
+}
+
 void whenNear(double x, double y, double radius, std::function<void()> action) {
     trigger.at = toField({x, y});
     trigger.radius = radius;
@@ -276,12 +308,12 @@ bool pathBackTo(std::initializer_list<Vec> points, int timeoutMs, double ips, do
     return pathThrough(points, -1, timeoutMs, ips, lookahead, keepMoving);
 }
 
-bool driveAlong(double heading, double x, double y, int timeoutMs, double speed) {
+bool driveAlong(double heading, double x, double y, int timeoutMs, double speed, bool keepMoving) {
     ::correct_angle = headingToField(heading);   // RW's driveTo holds this heading
-    return driveStraightTo(x, y, timeoutMs, speed);
+    return driveStraightTo(x, y, timeoutMs, speed, keepMoving);
 }
 
-bool driveStraightTo(double x, double y, int timeoutMs, double speed) {
+bool driveStraightTo(double x, double y, int timeoutMs, double speed, bool keepMoving) {
     // How far along the held heading (the last turn's / curve's: RW's correct_angle) the point is
     const Vec f = toField({x, y});
     const double rad = correct_angle * FP_PI / 180.0;
@@ -291,9 +323,26 @@ bool driveStraightTo(double x, double y, int timeoutMs, double speed) {
     m.inches = inches;
     m.timeoutMs = timeoutMs;
     m.volts = toVolts(speed);
+    m.keepMoving = keepMoving;
     char what[48];
     std::snprintf(what, sizeof(what), "driveStraightTo (%.1f, %.1f) %.1f\"", x, y, inches);
     return run(m, what);
+}
+
+Gentle::Gentle(double accelVolts, double decelVolts, double pathAccel)
+    : saved_{max_slew_accel_fwd, max_slew_decel_fwd, max_slew_accel_rev, max_slew_decel_rev, profile_max_accel} {
+    max_slew_accel_fwd = std::min(max_slew_accel_fwd, accelVolts);
+    max_slew_accel_rev = std::min(max_slew_accel_rev, accelVolts);
+    max_slew_decel_fwd = std::min(max_slew_decel_fwd, decelVolts);
+    max_slew_decel_rev = std::min(max_slew_decel_rev, decelVolts);
+    profile_max_accel = std::min(profile_max_accel, pathAccel);
+}
+Gentle::~Gentle() {
+    max_slew_accel_fwd = saved_[0];
+    max_slew_decel_fwd = saved_[1];
+    max_slew_accel_rev = saved_[2];
+    max_slew_decel_rev = saved_[3];
+    profile_max_accel = saved_[4];
 }
 
 bool pushForward(double volts, int ms) {

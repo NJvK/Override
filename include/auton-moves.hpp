@@ -36,16 +36,18 @@
 
 namespace ac {
 
-bool moveTo(double x, double y, int timeoutMs = 2000, double speed = 100);
+// keepMoving (moveTo / driveStraightTo / driveAlong): it doesn't stop at the end, the next move takes over while it's
+// still rolling (e.g. fast most of the way, then a slow last few inches)
+bool moveTo(double x, double y, int timeoutMs = 2000, double speed = 100, bool keepMoving = false);
 bool moveBackTo(double x, double y, int timeoutMs = 2000, double speed = 100);
 bool turnTo(double heading, int timeoutMs = 1000, double speed = 100);
 bool turnToFace(double x, double y, int timeoutMs = 1000, double speed = 100);       // front at the point
 bool turnBackToFace(double x, double y, int timeoutMs = 1000, double speed = 100);   // back at the point
 bool swingTo(double heading, bool forwards = true, int timeoutMs = 1200, double speed = 100);
 bool driveStraight(double inches, int timeoutMs = 1500, double speed = 100);
-bool driveStraightTo(double x, double y, int timeoutMs = 1500, double speed = 100);
+bool driveStraightTo(double x, double y, int timeoutMs = 1500, double speed = 100, bool keepMoving = false);
 // Straight along `heading` (it steers onto that heading as it goes), stopping level with (x, y)
-bool driveAlong(double heading, double x, double y, int timeoutMs = 1500, double speed = 100);
+bool driveAlong(double heading, double x, double y, int timeoutMs = 1500, double speed = 100, bool keepMoving = false);
 bool curveTo(double x, double y, double heading, int timeoutMs = 2500, double speed = 100, double lead = 0.5);
 bool curveBackTo(double x, double y, double heading, int timeoutMs = 2500, double speed = 100, double lead = 0.5);
 // pathTo({{x1, y1}, {x2, y2}, ...}): a smooth spline from where the robot is through each point, ending ON the last one,
@@ -62,6 +64,24 @@ bool pathBackTo(std::initializer_list<Vec> points, int timeoutMs = 3000, double 
 // During the NEXT drive only (turns in place don't count): once the robot's center is within `radius` inches of (x, y), do `action` (once). If the
 // move ends without getting that close, it's done at the end. E.g. whenNear(x, y, 14, [] { clawClose(); });
 void whenNear(double x, double y, double radius, std::function<void()> action);
+// Like whenNear(), but it stays armed over as many drives as it takes, and only does `action` once the robot gets
+// within `radius` of (x, y) (never at the end of a drive that didn't get there)
+void whenNearLater(double x, double y, double radius, std::function<void()> action);
+// During the NEXT drive only: `action` runs every loop (10 msec) while it drives (e.g. driving the lift by hand)
+void duringNextDrive(std::function<void()> action);
+
+// Gentle starts and stops (a tall lift mustn't tip the robot): while one of these exists, the moves speed up at most
+// accelVolts and slow down at most decelVolts per 10 msec (RW's max_slew_*), and the paths at most pathAccel in/s^2.
+// Everything goes back to normal when it goes out of scope.
+class Gentle {
+public:
+    Gentle(double accelVolts, double decelVolts, double pathAccel);
+    ~Gentle();
+    Gentle(const Gentle&) = delete;
+    Gentle& operator=(const Gentle&) = delete;
+private:
+    double saved_[5];
+};
 
 // Straight forward at a fixed power for a time (no PID): pushing into a wall or onto a cup
 bool pushForward(double volts, int ms);

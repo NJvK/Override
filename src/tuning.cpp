@@ -30,8 +30,8 @@
 //                  Heights for ALLIANCE_HEIGHTS (main.cpp), checking the sensor's zero.
 //   Sensors + MCL  at the skills start: the 4 distance sensors, X / Y, MCL spread. A = one distance reset now,
 //                  Y = back to the start pose. distance_sensor_scale, sensor offsets, use_mcl / resets.
-//   Claw Cam       the AI Vision sensor in the claw (port 5): src/ai-vision-tuning.cpp
-//   Field Cam      the AI Vision sensor on the chassis (port 21): tags (FP_GOAL_CAM_YAW) and pins
+//   Claw Cam       the AI Vision sensor in the claw (removed from the robot: port 0): src/ai-vision-tuning.cpp
+//   Field Cam      the AI Vision sensor on the chassis (removed from the robot: port 0): tags (FP_GOAL_CAM_YAW) and pins
 //   Sim Calibrate  records the drive for the simulator's fitter (sim/fit-profile.sh), ~15 s, 4 ft clear all round
 //   Vision Pickup  a cup / stack up to 30" ahead: the cameras find it, the auton pickup code drives to it and grabs it
 // =====================================================================
@@ -57,6 +57,7 @@ constexpr double SKILLS_START_X = -61.85, SKILLS_START_Y = 0.0, SKILLS_START_HEA
 void begin(const char* name) {
     setRouteFrame(false, false);
     coreStart(name, 3600000);
+    clawOff();   // (routes start with the claw opening; the tools don't use it, and held open for minutes it heats up)
     showStatusOnController(false);
 }
 bool pressed(pros::controller_digital_e_t button) { return pressedSafe(controller_1, button); }
@@ -130,7 +131,7 @@ MoveResult testMove(const Node& to, bool reverse) {
 // Distance sensor reading in inches (x distance_sensor_scale), -1 = sees nothing
 double sensorInches(pros::Distance& sensor) {
     const int32_t mm = sensor.get();
-    return (mm > 0 && mm < 9999) ? mm / 25.4 * distance_sensor_scale : -1.0;
+    return (mm > 0 && mm < 9999) ? mm / 25.4 * distanceScale(sensor) : -1.0;
 }
 void sensorText(char* out, int size, char label, double inches) {
     if (inches < 0) std::snprintf(out, size, "%c --", label);
@@ -562,13 +563,16 @@ void tuneSensors() {
     // do at goals and the loader. Line 3 then shows r<sensors it used>; the terminal shows how far it moved X / Y.
     double pushedX = x_pos, pushedY = y_pos;   // where the last reset (or the start) left it
     uint32_t stillSince = 0;
+    bool firstReset = true;   // one reset by itself at the start too (1 s after it starts, robot still)
     while (!tuneExitWanted()) {
         bool resetNow = pressed(pros::E_CONTROLLER_DIGITAL_A);
         const bool still = std::fabs(odom_speed_ips) < 0.5 && std::fabs(odom_turn_rate_dps) < 5.0;
         if (!still) stillSince = 0;
         else if (stillSince == 0) stillSince = pros::millis();
-        if (still && stillSince != 0 && pros::millis() - stillSince >= 1000 && std::hypot(x_pos - pushedX, y_pos - pushedY) > 2.0) {
+        if (still && stillSince != 0 && pros::millis() - stillSince >= 1000 &&
+            (firstReset || std::hypot(x_pos - pushedX, y_pos - pushedY) > 2.0)) {
             resetNow = true;
+            firstReset = false;
         }
         if (resetNow) {
             const double beforeX = x_pos, beforeY = y_pos;

@@ -21,7 +21,6 @@
 extern pros::Motor flipper;
 extern pros::Motor intake;
 void fieldMclPinPickedUp(double x, double y);   // src/field-mcl.cpp
-int fieldAwareReset(double maxJump);            // src/field-mcl.cpp: one-shot distance sensor reset while stopped
 
 namespace ac {
 
@@ -219,10 +218,12 @@ void liftAfterHop(double height) {
     else liftTo(height);
 }
 double liftSeconds(double height) { return FP_LIFT_START_S + std::max(height, 0.0) / FP_LIFT_UP_DPS; }
+static int fpGroundFastMv = 12000;   // how hard liftDown() drives it down while it's high (liftDownAt())
 void liftDown() {
     fpLiftPending = false;
     if (fpTipping) fpTipRestoreDown = true;   // the route wants it down: it stays down when the robot is level again
     if (fpLiftMode == LiftMode::ground) return;
+    fpGroundFastMv = 12000;
     fpLiftMode = LiftMode::ground;
     fpGroundStartMs = pros::millis();
     fpGroundPushing = false;
@@ -231,6 +232,10 @@ void liftDown() {
     dr4bTargetForced = false;
     dr4bTarget = 0.0;
     DR4B.set_brake_mode_all(pros::E_MOTOR_BRAKE_COAST);
+}
+void liftDownAt(double fraction) {
+    liftDown();
+    fpGroundFastMv = static_cast<int>(12000 * std::clamp(fraction, 0.1, 1.0));
 }
 void liftPress(bool on) { fpLiftPress = on; }
 void liftCoast() {
@@ -291,6 +296,12 @@ void clawOpen() { clawSet(ClawMode::opening); }
 void clawClose() { clawSet(ClawMode::closing); }
 void clawCloseAgain() { fpClawMode = ClawMode::closing; fpClawSinceMs = pros::millis(); }
 void clawOff() { clawSet(ClawMode::off); }
+static int fpClawHoldMv = FP_CLAW_HOLD_MV;   // what the hold squeezes with (clawHold())
+void clawHold(int millivolts) {
+    fpClawHoldMv = millivolts;
+    fpClawMode = ClawMode::hold;
+    fpClawSinceMs = pros::millis();
+}
 void clawKeepRunning(bool on) {
     fpClawKeepRunning = on;
     if (on && fpClawMode == ClawMode::hold) fpClawMode = ClawMode::closing;   // back to full speed now
@@ -752,8 +763,31 @@ CupFix locateCup(int ms) {
 // =====================================================================
 //   SERVICE: runs every 10 ms while the robot drives or waits. Lift, claw, flipper, intake, tip guard, timer.
 // =====================================================================
+// doAfter(): actions waiting for their time
+namespace {
+struct Later {
+    uint32_t atMs;
+    std::function<void()> action;
+};
+std::vector<Later> fpLater;
+}  // namespace
+void doAfter(int ms, std::function<void()> action) {
+    fpLater.push_back({pros::millis() + static_cast<uint32_t>(std::max(ms, 0)), std::move(action)});
+}
+
 void service() {
     uint32_t now = pros::millis();
+
+    // doAfter() actions that are due (taken out first: an action may add another)
+    for (size_t i = 0; i < fpLater.size();) {
+        if (static_cast<int32_t>(now - fpLater[i].atMs) >= 0) {
+            std::function<void()> action = std::move(fpLater[i].action);
+            fpLater.erase(fpLater.begin() + static_cast<long>(i));
+            action();
+        } else {
+            i++;
+        }
+    }
 
     // Timer: lift PID off and limp just before the end
     if (!fpTimeUp && elapsed() >= fpLimitMs - fpEndReserveMs) {
@@ -802,7 +836,7 @@ void service() {
     if (fpLiftMode == LiftMode::ground) {
         double position = getDR4BPosition();
         if (position > FP_GROUND_FAST_ABOVE) {
-            DR4B.move_voltage(-12000);
+            DR4B.move_voltage(-fpGroundFastMv);
             fpGroundPushing = false;
         } else {
             if (!fpGroundPushing) {
@@ -829,16 +863,16 @@ void service() {
             if (!fpClawKeepRunning && now - fpClawSinceMs >= static_cast<uint32_t>(FP_CLAW_FAST_MS)) fpClawMode = ClawMode::hold;
             break;
         case ClawMode::hold:
-            claw.move_voltage(FP_CLAW_HOLD_MV);
+            claw.move_voltage(fpClawHoldMv);
             break;
     }
 
     // Flipper (off whenever the lift is at its max height: LIFT_FLIPPER_OFF_DEG, include/robot.hpp)
     if (fpFlipMode != FlipMode::off && getDR4BPosition() >= LIFT_FLIPPER_OFF_DEG) fpFlipMode = FlipMode::off;
     if (fpFlipMode == FlipMode::up) {
-        flipper.move_velocity(FP_FLIP_RPM);   // keeps pushing while it's flipped (like holding A)
+        flipper.move_voltage(FP_FLIP_MV);   // keeps pushing while it's flipped (like holding A)
     } else if (fpFlipMode == FlipMode::down) {
-        flipper.move_velocity(-FP_FLIP_DOWN_RPM);
+        flipper.move_voltage(-FP_FLIP_DOWN_MV);
         double position = flipper.get_position();
         if (std::fabs(position - fpFlipCheckPos) >= FP_FLIPPER_STALL_DEG) {
             fpFlipCheckPos = position;
@@ -879,7 +913,10 @@ void coreStart(const char* routeName, int limitMs) {
     fpLiftMode = LiftMode::idle;
     fpLiftPending = false;
     fpLiftPress = false;
-    fpClawMode = ClawMode::off;
+    fpLater.clear();
+    fpClawHoldMv = FP_CLAW_HOLD_MV;
+    fpClawMode = ClawMode::off;   // (2026-12-11: no longer opens the claw at the start)
+    fpClawSinceMs = pros::millis();
     fpFlipMode = FlipMode::off;
     fpIntakeOn = false;
     fpIntakeOffAtMs = 0;
