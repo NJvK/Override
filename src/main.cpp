@@ -7,7 +7,7 @@
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
 
 // Drive motors: the same motor groups RW drives with (ports and directions are set in src/rw-config.cpp,
-// left_chassis = {-1, -11, -12} and right_chassis = {19, 10, 20}, blue). One place to change them.
+// left_chassis = {-3, -1, -12} and right_chassis = {17, 10, 20}, blue). One place to change them.
 pros::MotorGroup& leftMotors = left_chassis;
 pros::MotorGroup& rightMotors = right_chassis;
 
@@ -760,7 +760,7 @@ static void driverSetup() {
 // true = driver control runs the auton instead (the one picked in runAutonomous(), src/rw-user.cpp), once, and the
 // controller doesn't drive at all: for testing an auton by just running the program (no competition switch needed).
 // SET IT BACK TO false BEFORE A MATCH: in a match, driver control would run the auton again instead of letting you drive.
-constexpr bool OPCONTROL_RUNS_AUTON = true;
+constexpr bool OPCONTROL_RUNS_AUTON = false;
 
 void opcontrol() {
     if (OPCONTROL_RUNS_AUTON) {

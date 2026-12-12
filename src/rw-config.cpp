@@ -13,13 +13,17 @@ pros::Controller controller_1(pros::E_CONTROLLER_MASTER);
 // Drive encoder readings come from the FIRST motor in each group, so with mixed motors
 // list an 11W motor first and set wheel_distance_in for that motor's gearing.
 // (same ports and directions as leftMotors / rightMotors in main.cpp)
-// Port 1 read 1/3 of the distance in Odom Check (L 7.7 for a 24" push), so it isn't first: RW reads the first motor
-pros::MotorGroup left_chassis({-11, -1, -12}, pros::MotorGearset::blue);
-pros::MotorGroup right_chassis({19, 10, 20}, pros::MotorGearset::blue);
+// Each side: two 11 W motors and one 5.5 W half motor (4 x 11 W + 2 x 5.5 W = 55 W). An 11 W motor goes FIRST: RW reads
+// the side's distance from it (the half motor, set as blue here, counts only 1/3 of the distance: port 1 read 7.7 for a
+// 24" push in Odom Check).
+// 2026-12-12, new brain, ports: left = 3 (11 W, first), 1 (5.5 W half), 12 (11 W), all reversed;
+//                              right = 17 (11 W, first), 10 (5.5 W half), 20 (11 W).   (Were left 11, 1, 12 / right 19, 10, 20.)
+pros::MotorGroup left_chassis({-3, -1, -12}, pros::MotorGearset::blue);
+pros::MotorGroup right_chassis({17, 10, 20}, pros::MotorGearset::blue);
 // X-drive, mecanum or H-drive: see the docs (Guide > Drive Types) for the motors to make here and
 // the line to add to runPreAutonomous() in src/rw-user.cpp
 
-pros::Imu inertial_sensor(17);   // IMU_PORT in main.cpp
+pros::Imu inertial_sensor(18);   // 2026-12-12: port 18 (was 17, which is a right drive motor now)
 
 // Tracking wheels (a negative port reverses one). Give them any free ports if you don't use tracking wheels
 // Same ports/directions as ODOM_HORIZONTAL_PORT / ODOM_VERTICAL_PORT in main.cpp.
@@ -32,13 +36,13 @@ pros::Rotation vertical_tracker(0);
 
 // Distance sensors for MCL and distance resets, one facing each way. TODO: set the real ports when they're
 // mounted (see LOCALIZATION below). For now they're on FREE ports so they can't clash with anything.
-// (2026-12-11, ports the code uses: drive 1, 10, 11, 12, 19, 20 / lift motor 2, lift rotation 4 / flipper 6 / intake 7 /
-// claw 21 / IMU 17 / distance sensors 13 (front), 15 (left), 16 (back), 18 (right). No tracking wheels or AI Vision
-// sensors on the robot any more (their objects are on port 0).)
+// (2026-12-12, new brain. Ports: left drive 3, 1 (half), 12 / right drive 17, 10 (half), 20 / lift motor 2, lift
+// rotation 4 / flipper 6 / intake 7 / radio 8 / claw 21 / IMU 18 / distance sensors 13 (front), 15 (left), 16 (back),
+// 19 (right). Free: 5, 9, 11, 14. No tracking wheels or AI Vision sensors on the robot any more (port 0).)
 // 2026-12-11: the front sensor is on port 13 (it was set to 6 and read nothing)
 pros::Distance front_sensor(13);
 pros::Distance left_sensor(15);
-pros::Distance right_sensor(18);
+pros::Distance right_sensor(19);   // 2026-12-12: port 19 (was 18, which is the IMU now)
 pros::Distance back_sensor(16);
 
 // The rest of the robot (lift, claw, toggle, optical sensor) is in src/main.cpp, same as before.

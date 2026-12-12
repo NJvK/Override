@@ -41,11 +41,22 @@ namespace {
 // =====================================================================
 //   SETTINGS
 // =====================================================================
-constexpr int SK_AUTON_MS = 60000;
+// Stops itself at 60 s (2026-12-12: was 600000 for testing, so it ran the whole route; set that again to test past the
+// minute)
+constexpr int SK_AUTON_MS = MATCH_PROGRAM ? 15000 : 60000;   // stops at a minute (the match program: at 15 s)
 // 2026-12-11: everything 1.5x faster (skills timing). Every drive / turn speed below that's under 100% goes through
 // fast(): times this, at most 100%. (How fast the robot may speed up is limited in src/rw-config.cpp,
 // max_slew_accel_*, so the faster drives start gradually and don't tip it.) 1 = the speeds as written.
-constexpr double SK_SPEED_SCALE = 1.5;
+// The 15 s match program only: P2 is scored this much higher (2026-12-12: "1 inch", ~30 deg)
+constexpr double SK_MATCH_P2_HIGHER_DEG = MATCH_PROGRAM ? 30.0 : 0.0;
+// ...and the last stretch onto goal A with P2 at this fraction of the usual slow speed (2026-12-12: slow down onto it)
+constexpr double SK_MATCH_P2_SLOW_SCALE = MATCH_PROGRAM ? 0.6 : 1.0;
+// ...the lift goes down onto goal A this much longer before the claw lets go of P2 (it's 30 deg higher), and the claw
+// gets this long to open on the goal before it backs away (2026-12-12: "make sure it goes down and opens the claw")
+constexpr int SK_MATCH_P2_DOWN_MORE_MS = MATCH_PROGRAM ? 300 : 0;
+constexpr int SK_MATCH_CLAW_OPEN_WAIT_MS = 300;
+constexpr double SK_SPEED_SCALE = MATCH_PROGRAM ? 2.2 : 1.5;   // (the 15 s match program: 2.0 to be done by ~12 s, then
+                                                               // 1.7: "drive slower")
 constexpr double fast(double percent) { return percent * SK_SPEED_SCALE > 100 ? 100 : percent * SK_SPEED_SCALE; }
 constexpr double SK_START_X = -61.85, SK_START_Y = 0.0, SK_START_HEADING = 90.0;   // back on the left wall toggle
 
@@ -82,9 +93,32 @@ constexpr int SK_CLAW_KEEP_OPEN_MS = 700;          // every score: the claw keep
 // The first goal B matchload is an upside-down pin and cup (2026-12-12): after the lift sets it on goal B, the lift goes
 // back up SK_CUP_PULL_UP_DEG still holding (pulls the cup off, the pin stays), waits SK_CUP_PULL_UP_MS, and the claw lets
 // go of the cup SK_CUP_DROP_AFTER_MS into the back-off
-constexpr double SK_CUP_PULL_UP_DEG = 80.0;
+// The first goal B matchload, just a pin (2026-12-12): the lift only goes up this high to put it on the empty goal B
+// (main.cpp's level-1 height + its extra: ~84 degrees)
+double goalBPinOnlyLift() {
+    const double h = getStackHeight(GOAL_ALLIANCE, 1);
+    return h + getStackAimExtra(h);
+}
+constexpr double SK_PIN_DROP_HIGHER_DEG = 15.0;   // the pin-only matchload: goes this far above the pin-only height,
+                                                   // then lowers onto goal B and lets go like the others (2026-12-12: +30
+                                                   // and dropped; -15 and dropped; now 1" (~30 deg) higher than that)
+constexpr double SK_PIN_DROP_DEEPER_IN = -0.4;    // ...and drives this much further onto goal B (2026-12-12: 0.5,
+                                                   // then 0.3" out, 0.5" less, 0.1" less: now short of the spot)
+constexpr double SK_PIN_ONLY_LEFT_IN = 0.3;        // ...and this much to the robot's left (2026-12-12: 0.5" too far right;
+                                                   // then 0.2" back right)
+constexpr double SK_UD_LEFT_IN = 0.5;          // ...and this much further to the robot's left onto goal B (2026-12-12)
+constexpr double SK_UD_LOADER_OUT_IN = 0.2;    // its loader trip (from goal A) stops this much less deep (2026-12-12)
+constexpr double SK_UD_SHORT_IN = 1.55;        // it stops this much short of goal B's score spot (2026-12-12: 1, 0.5, 0.25;
+                                               // then goal B's spot went 0.5" deeper and this one only 0.2": 0.55; then
+                                               // goal B's spot another 1" deeper and this one stays: 1.55)
+constexpr int SK_UD_OPEN_MS = 250;            // first the claw opens, for this long...
+constexpr double SK_UD_REGRAB_UP_DEG = 30.0;   // ...the lift goes up this much (2026-12-12: "0.1 inch" 3, then "1 inch")...
+constexpr int SK_UD_REGRAB_UP_MS = 150;        // ...for this long...
+constexpr int SK_UD_REGRAB_CLOSE_MS = 250;     // ...and the claw closes on the cup, for this long, then the pull up
+constexpr double SK_CUP_PULL_UP_DEG = 170.0;   // (2026-12-12: 80, then 3" higher: +90)
 constexpr int SK_CUP_PULL_UP_MS = 400;
 constexpr int SK_CUP_DROP_AFTER_MS = 500;
+constexpr int SK_CUP_FALL_MS = 250;   // the lift starts down this long after it lets go of the cup
 constexpr int SK_ML_CLAW_OPEN_DELAY_MS = 500;     // matchloads: the claw opens this long after the lift starts down
                                                   // (2026-12-11: it let go of the first one 0.5 s too early)
 constexpr int SK_FLIPPER_DOWN_EARLY_MS = 200;      // after the preload, the flipper starts back down this long before
@@ -94,16 +128,16 @@ constexpr int SK_TOGGLE_DOWN_MAX_MS = 400;         // gives up waiting for it to
 constexpr double SK_TOGGLE_DOWN_DEG = 40.0;        // "down": it backs into the toggle once the lift is below this (was
                                                    // 15: with the rubber bands it could sit waiting for up to 1.2 s)
 constexpr double SK_TOGGLE_DRIVE_SPEED = fast(83);       // percent: the drives off and onto the toggle
-// The preload: one path off the wall, a little forward then an arc to the right (it can't turn on the spot with its back
-// on the wall) onto the preload line, SK_PRELOAD_HEADING (the angle it always came onto goal A at), handing over
-// without stopping to a straight drive along that heading for the last SK_PRELOAD_HANDOFF_IN onto the preload spot.
-constexpr double SK_PRELOAD_X = -50.2, SK_PRELOAD_Y = -18.8;
-constexpr double SK_PRELOAD_HEADING = 163.5;
-constexpr double SK_PRELOAD_1_X = -56.0, SK_PRELOAD_1_Y = -0.5;   // off the wall
-constexpr double SK_PRELOAD_LINE_IN = 10.0;     // the arc joins the preload line this far back from the spot
-constexpr double SK_PRELOAD_HANDOFF_IN = 5.0;   // and hands over to the straight drive this far back
-constexpr double SK_PRELOAD_STOP_SHORT = 0.7;   // the straight drive rolls in from the arc and stopped 0.7" past where
-                                                // it aimed (simulator), so it aims this much short of the spot
+// The preload (2026-12-12): straight forward off the wall to above goal A, a right turn to face straight down (180),
+// and straight down onto goal A (fast, then the last SK_PRELOAD_SLOW_LAST_IN slowly). It used to come in on an arc,
+// facing 163.5. The spot puts goal A where it was in the robot then (5.44" in front of its center, 1.63" to its left).
+constexpr double SK_PRELOAD_HEADING = 180.0;
+constexpr double SK_PRELOAD_X = -48.72, SK_PRELOAD_Y = -18.11;   // (goal A at -47.09, -23.55, offset as above)
+constexpr double SK_PRELOAD_SLOW_LAST_IN = 5.0;
+constexpr double SK_PRELOAD_STOP_SHORT = 0.8;   // aims this much short of the spot: it rolled 0.8" past (simulator)
+constexpr double SK_PRELOAD_FWD_SHORT_IN = 1.0; // the drive off the wall rolled 1" past where it aimed (simulator)
+constexpr double SK_PRELOAD_FWD_EXTRA_IN = 1.5; // ...and goes this much further forward than the spot (2026-12-12: it
+                                                // reached goal A just under where the flipper needed it)
 
 // End (toggle 2, the middle of the bottom wall, then the middle). From goal B: straight back off it, forward in one
 // path over the top of goal B to SK_OVER_B_END, then backwards in one path down the x = 0 line into the toggle (it arrives
@@ -117,7 +151,13 @@ constexpr double SK_OVER_B_END_X = 7.0, SK_OVER_B_END_Y = -36.0;  // ...and past
 constexpr double SK_TOGGLE2_X = 0.0;
 constexpr double SK_TOGGLE2_Y = -62.3;    // it aims a little past where the wall stops it (~-61.5, like the start's X)
 constexpr double SK_TOGGLE2_WIGGLE_IN = 3.0;
-constexpr int SK_TOGGLE2_TIMES = 2;
+constexpr double SK_TOGGLE2_SPEED = 100.0;    // percent: both toggle 2 presses at full speed (2026-12-12; they also
+                                              // started at full power, no gradual start, but then only the first press
+                                              // registered on the robot: back to the usual gradual start)
+constexpr double SK_TOGGLE2_PATH_IPS = 68.0;   // in/s: the path back into it (the 1st press) at the drive's top speed
+constexpr double SK_TOGGLE2_LIFT_DEG = 30.0;   // the lift goes up this much ("1 inch") right before toggle 2 (2026-12-12)
+constexpr int SK_TOGGLE2_BACK_MS = 900;   // longest the full-speed first press takes (~12" to the wall, then it stalls)
+constexpr int SK_TOGGLE2_TIMES = 1;   // (2026-12-12: 2 made 3 presses: backing in on the path is the 1st)
 
 constexpr int SK_PRELOAD_FLIP_WAIT_MS = 1000;  // stopped on goal A while the preload flips
 constexpr double SK_PIN_HOP_DEG = 60.0;        // lift goes up to this right after the claw grabs a pin
@@ -150,17 +190,20 @@ constexpr double SK_ML_SCORE_LIFT_DOWN = 0.9;     // matchloads: 10% slower than
 // Once it has backed this far off the goal, the lift goes back to full speed down
 constexpr double SK_LIFT_FULL_AWAY_IN = 3.0;
 // The second matchload trip stops this much less deep in the loader (2026-12-11: it went too far in the second time)
-constexpr double SK_LOADER_2ND_OUT_IN = 0.5;
+constexpr double SK_LOADER_2ND_OUT_IN = 1.0;   // (2026-12-12: 0.5, then 0.5" less in again)
+// The goal A matchloads score this much further to the robot's right (2026-12-12: both were too far left)
+constexpr double SK_ML_A_1ST_RIGHT_IN = 0.5;
+constexpr double SK_ML_A_2ND_RIGHT_IN = 1.5;   // (2026-12-12: 0.5, then 0.5" less in again)
 // Into the loader from goal B (2026-12-12): this much further to the robot's left (toward the bottom wall) and deeper
 // than from goal A, joining that line at SK_LOADER_B_LINE_X
-constexpr double SK_LOADER_B_LEFT_IN = 0.5;   // (2026-12-12: 2, then 1 too far left: 1, then 0.5 to the right: 0.5)
+constexpr double SK_LOADER_B_LEFT_IN = 0.2;   // (then 0.3 right: 0.2)   // (2026-12-12: 2, then 1 too far left: 1, then 0.5 to the right: 0.5)
 constexpr double SK_LOADER_B_DEEPER_IN = 2.0;   // (2026-12-12: 0.5, then 1.0, 1.5, then 2.0)
 constexpr double SK_LOADER_B_LINE_X = -50.0;
 constexpr double SK_LOADER_B_TURN_TOWARD_DEG = 1.0;   // it turns this many degrees short of square, toward the lower line
 constexpr double SK_LOADER_B_TURN_X = -42.0;   // goal B -> loader: it backs off goal B to here (SK_TURN_SPOT_Y) and turns
                                                // (further from the loader than goal B's line: room to drop the 2")
 // P1: this much short of where it drove onto goal A before (2026-12-12: it waits 0.5" away from the goal)
-constexpr double SK_P1_SHORT_IN = 0.5;
+constexpr double SK_P1_SHORT_IN = 0.8;   // (2026-12-12: 0.5, then 0.3 more)
 // P1: the claw opens this long after the lift starts down onto goal A (2026-12-11: opening straight away dropped P1
 // before it was on the goal). It backs off as soon as the claw opens, as every score does.
 constexpr double SK_P1_SCORE_TURN_RIGHT_DEG = -1.0;   // P1 onto goal A: degrees further right than straight at the
@@ -180,8 +223,21 @@ constexpr double SK_ML_A_ALIGNER_IN = 1.5;            // goal A matchloads drive
 constexpr double SK_ML1_ABOVE_P2_DEG = 90.0;
 // The second matchload onto goal A scores one stack level higher than the first (levels 4 -> 5: 362.1 - 279.8 degrees)
 constexpr double SK_ML_LEVEL_DEG = 82.0;
-constexpr double SK_ML2_HIGHER_DEG = 15.0;   // the second matchload (5th on the goal) this much higher still (2026-12-12:
-                                             // "0.5 inch higher": ~30 degrees per inch). Goal B's 5th uses it too.
+constexpr double SK_ML2_HIGHER_DEG = 75.0;   // the 2nd matchload (5th on a goal) this much higher still. Goal B's 5th
+                                             // uses it too. (2026-12-12: 0.5" = ~15 more each time: 15, 30, 45, 60, 75)
+// Matchloading (2026-12-12): the trips into and out of the matchloader x this faster (not the scoring): their speeds
+// (at most 100% / the paths' top speed) and how hard their paths speed up (profile_max_accel x this)
+constexpr double SK_ML_SPEED_SCALE = 1.1;   // (2026-12-12: 1.4, 1.2, 1.0, then a little faster to make the minute)
+// Scoring (2026-12-12): the drive onto every goal (P1, P2, the matchloads: the fast part and the slow last stretch) x this
+constexpr double SK_SCORE_SPEED_SCALE = MATCH_PROGRAM ? 2.2 : 1.5;   // (2026-12-12: 1.2, 1.5, 1.7, 1.4, then 1.5: the real robot didn't
+                                               // get to the toggle and the middle in the minute at 1.4. The 15 s
+                                               // match program: faster, to be done by ~12 s)
+double mlFast(double percent) { return std::min(100.0, percent * SK_ML_SPEED_SCALE); }
+struct MlFastPaths {   // while one exists, the paths speed up SK_ML_SPEED_SCALE x harder
+    double saved;
+    MlFastPaths() : saved(profile_max_accel) { profile_max_accel *= SK_ML_SPEED_SCALE; }
+    ~MlFastPaths() { profile_max_accel = saved; }
+};
 constexpr double SK_ML_SLOW_SPEED = 20;               // percent: the last SK_ML_SLOW_LAST_IN onto the goal with a matchload
 constexpr double SK_ML_SLOW_LAST_IN = 10.0;           // (6" wasn't enough to slow down from the fast part: it still came in
                                                       // at ~18 in/s)
@@ -254,8 +310,13 @@ constexpr double SK_GOAL_A_SHIFT_LEFT = 0.0;      // 2026-12-11: 0, the claw cen
 constexpr double SK_GOAL_A_DEEPER = 2.0;          // 2026-12-10: 2" further onto goal A
 constexpr double SK_GOAL_B_X = -30.1, SK_GOAL_B_Y = -49.5;
 constexpr double SK_GOAL_B_HEADING = 64.0;
-constexpr double SK_GOAL_B_SHIFT_LEFT = -0.3;     // 2026-12-11: 0 (was 2.5" left); 2026-12-12: 0.2, 0.7, then 1" right
-constexpr double SK_GOAL_B_DEEPER = 1.0;          // 2026-12-10: 1.5" further out, then 2.5" back in = 1" further on
+constexpr double SK_GOAL_B_SHIFT_LEFT = 1.2;      // 2026-12-11: 0 (was 2.5" left); 2026-12-12: 0.2, 0.7, -0.3, 0.7, 1.2
+constexpr double SK_GOAL_B_PC_RIGHT_IN = 0.6;     // the pins and cups matchloaded onto goal B (not the pin-only one, the
+                                                  // first): this much further to the robot's right (2026-12-12: an inch
+                                                  // too far left; then 0.4" back left)
+constexpr double SK_GOAL_B_LAST2_LEFT_IN = 0.5;   // ...but the last two (4th and 5th on goal B) this much less far right
+                                                  // (2026-12-12: they were too far right)
+constexpr double SK_GOAL_B_DEEPER = 3.5;          // 2026-12-10: 1 (1.5" out, then 2.5" back in); 2026-12-12: 2, 2.5, 3.5
 // Goal B's TURN SPOT: where its line crosses this y, 1" above the loader line (its corners clear the bottom wall by
 // ~0.8" at the closest when it turns there; at 0.5" above the line it was 0.3"). Goal B -> loader: straight back down goal B's line to it, turn to exactly 270 (square to
 // the left wall), straight in. Loader -> goal B: straight back out to it, turn, straight up goal B's line.
@@ -288,6 +349,15 @@ constexpr double SK_PATH_IPS = 66.0;   // top speed on the paths (in/s; the driv
 // The end: from toggle 2, straight forward (up the x = 0 line) to here, ~16" from the field center, clear of the middle
 // goal. On the field: closer to 0 if it isn't far enough into the middle, further out if it touches the middle goal.
 constexpr double SK_MIDDLE_Y = -16.0;
+// If it ran out of time with a matchload in the claw (picked up, not scored), it scores it on the middle goal (0, 0)
+// instead of parking short of it: the lift only as high as the first thing on a goal (levelLift(1)), and it stops
+// SK_MIDDLE_SCORE_BACK_IN below the goal's center (2026-12-12; a first guess, between goal A's and goal B's)
+constexpr double SK_MIDDLE_SCORE_BACK_IN = 5.0;
+constexpr double SK_MIDDLE_FAST_TO_IN = 13.0;   // full speed until this far short of that spot
+constexpr double SK_MIDDLE_UD_HIGHER_DEG = 135.0;   // that matchload is upside down: the lift this much higher ("4-5
+                                                    // inches", ~30 deg an inch), then down onto the goal (2026-12-12)
+constexpr double SK_MIDDLE_COAST_IN = 2.0;   // the drive lets go this far short of it and coasts in (2026-12-12; at 8"
+                                             // it only rolled ~1.3" in the simulator and stopped short of the middle)
 
 // The robot's back is pressed on the left / bottom wall (see SK_BACK_ON_WALL_IN): X / Y from the wall, heading as it is
 void onLeftWall() { setPose(-FP_FIELD_HALF + SK_BACK_ON_WALL_IN, y_pos, getInertialHeading()); }
@@ -380,11 +450,15 @@ double levelLift(int n) {
 // On a goal: the lift starts down (slower), the claw holds on for its delay and then opens, and the robot backs away
 // straight away: whatever comes next does the back-off, in one motion, starting gently (BackOff). (No distance reset here any more: it needed the robot
 // standing still. MCL corrects the position while it backs off slowly: it does under 20 in/s.)
+// The first goal B matchload (just a pin, 2026-12-12): scored SK_PIN_DROP_HIGHER_DEG above the pin-only height and
+// SK_PIN_DROP_DEEPER_IN further in, lowered onto the goal and let go like every other matchload
+bool pinDropMatchload = false;
 double nextReleaseLiftDown = SK_ML_SCORE_LIFT_DOWN;   // the next release() lowers the lift at this fraction of full power
                                                      // (then back to the matchloads')
 int nextReleaseClawDelayMs = 0;     // the next release() opens the claw this long after the lift starts down (then 0)
 bool nextReleaseUpsideDown = false; // the next release() is an upside-down pin and cup: it keeps the cup (then false)
 bool release() {
+    pinDropMatchload = false;   // (the pin-only matchload is released like the rest now: lowered onto goal B, then let go)
     liftDownAt(nextReleaseLiftDown);   // slower while it's on the goal...
     nextReleaseLiftDown = SK_ML_SCORE_LIFT_DOWN;
     {   // ...and full speed again once it has backed SK_LIFT_FULL_AWAY_IN off it (during the back-off, the next drive)
@@ -399,14 +473,23 @@ bool release() {
     nextReleaseUpsideDown = false;
     if (clawDelay > 0 && !waitMs(clawDelay)) return false;   // the claw holds on while the lift sets it down...
     if (upsideDown) {
-        // Upside-down pin and cup: the pin is on the goal now. Still holding, the lift goes back up and pulls the cup off
+        // Upside-down pin and cup: the pin is on the goal now. The claw opens, the lift goes up a touch
+        // (SK_UD_REGRAB_UP_DEG) and the claw closes again, on the cup; then the lift goes back up and pulls the cup off
         // (the pin stays on the goal), the robot backs away with the cup, and lets go of it SK_CUP_DROP_AFTER_MS into the
         // back-off (away from the goal, so it doesn't land back on it)
+        clawOpen();
+        if (!waitMs(SK_UD_OPEN_MS)) return false;
+        liftTo(getDR4BPosition() + SK_UD_REGRAB_UP_DEG);
+        if (!waitMs(SK_UD_REGRAB_UP_MS)) return false;
+        clawClose();
+        if (!waitMs(SK_UD_REGRAB_CLOSE_MS)) return false;
         liftTo(getDR4BPosition() + SK_CUP_PULL_UP_DEG);
         if (!waitMs(SK_CUP_PULL_UP_MS)) return false;
+        duringNextDrive([] {});   // (the lift stays up while it backs away, until the cup is dropped)
         doAfter(SK_CUP_DROP_AFTER_MS, [] {
-            clawOpen();
+            clawOpen();   // the cup drops in mid air, a few inches off the goal...
             doAfter(SK_CLAW_KEEP_OPEN_MS, [] { clawOff(); });
+            doAfter(SK_CUP_FALL_MS, [] { liftDownAt(1.0); });   // ...and once it's fallen clear, the lift comes down
         });
         return true;
     }
@@ -429,6 +512,8 @@ struct BackOff : Gentle {
 // turns to exactly that heading and drives in holding it, instead of aiming at the spot from wherever it is
 // turnRightDeg (without alongHeading): it turns this much further right than straight at the spot and drives in holding
 // that heading
+// The next scoreAt()'s slow last stretch onto the goal goes at this fraction of its usual speed (then back to 1)
+double nextScoreSlowScale = 1.0;
 [[maybe_unused]] bool scoreAt(double x, double y, double liftDeg, double shiftLeft = 0, double deeper = 0,
                               bool gentle = false, double alongHeading = NAN, double turnRightDeg = 0) {
     if (shiftLeft != 0 || deeper != 0) {
@@ -461,7 +546,9 @@ struct BackOff : Gentle {
         const Gentle easy(gentle ? SK_GENTLE_ACCEL_V : 24, gentle ? SK_GENTLE_DECEL_V : 24,
                           gentle ? SK_GENTLE_PATH_ACCEL : 1e9);   // (24 / 1e9 = no limit)
         // fast until SK_GOAL_SLOW_LAST_IN before the goal, without stopping, then slowly onto it
-        const double speed = gentle ? SK_GENTLE_SCORE_SPEED : SK_SCORE_SPEED;
+        const double speed = std::min(100.0, (gentle ? SK_GENTLE_SCORE_SPEED : SK_SCORE_SPEED) * SK_SCORE_SPEED_SCALE);
+        const double slowSpeed = speed * nextScoreSlowScale;   // (the last stretch)
+        nextScoreSlowScale = 1.0;
         flipperDown();   // (if a pin's flipper is somehow still over it: down before it gets to the goal)
         if (along) {
             const double r = alongHeading * FP_PI / 180.0;
@@ -471,7 +558,7 @@ struct BackOff : Gentle {
                 !driveAlong(alongHeading, ax - std::sin(r) * SK_GOAL_SLOW_LAST_IN, ay - std::cos(r) * SK_GOAL_SLOW_LAST_IN, 1500,
                             fast(speed), true))
                 return false;
-            if (!driveAlong(alongHeading, ax, ay, 1500, speed)) return false;
+            if (!driveAlong(alongHeading, ax, ay, 1500, slowSpeed)) return false;
         } else {
             const Vec at = toRoute({x_pos, y_pos});
             const double d = std::hypot(x - at.x, y - at.y);
@@ -479,7 +566,7 @@ struct BackOff : Gentle {
                 const double k = (d - SK_GOAL_SLOW_LAST_IN) / d;
                 if (!moveTo(at.x + (x - at.x) * k, at.y + (y - at.y) * k, 1500, fast(speed), true)) return false;
             }
-            if (!moveTo(x, y, 1500, speed)) return false;
+            if (!moveTo(x, y, 1500, slowSpeed)) return false;
         }
     }
     return release();
@@ -562,9 +649,12 @@ bool takeMatchload() {
         }
         // One smooth path into the loader, dead straight along the loader line for the last stretch (square to the wall)
         clawOnNearLoader();
-        if (!pathTo({{SK_LOADER_IN_FROM_X, SK_LOADER_Y}, {SK_LOADER_LINE_X, SK_LOADER_Y}, {loaderX, SK_LOADER_Y}},
-                    2500, SK_PATH_IPS, SK_PATH_LOOKAHEAD))
-            return false;
+        {
+            const MlFastPaths quick;   // (matchloading: SK_ML_SPEED_SCALE x)
+            if (!pathTo({{SK_LOADER_IN_FROM_X, SK_LOADER_Y}, {SK_LOADER_LINE_X, SK_LOADER_Y}, {loaderX, SK_LOADER_Y}},
+                        2500, SK_PATH_IPS, SK_PATH_LOOKAHEAD))
+                return false;
+        }
         return takeMatchload();
     }
     // Goal B: straight back to its loader turn spot, turn square to the left wall, in
@@ -579,13 +669,20 @@ bool takeMatchload() {
     // SK_LOADER_B_DEEPER_IN deeper. It can't turn any lower, so one smooth path drops onto that line on the way in, the
     // last stretch dead straight along it, square to the wall)
     const double yB = SK_LOADER_Y - SK_LOADER_B_LEFT_IN, xB = loaderX - SK_LOADER_B_DEEPER_IN;
-    if (!pathTo({{SK_LOADER_B_LINE_X, yB}, {xB, yB}}, 1500, fast(60) / 100.0 * 68.0, SK_PATH_LOOKAHEAD)) return false;
+    {
+        const MlFastPaths quick;   // (matchloading: SK_ML_SPEED_SCALE x)
+        if (!pathTo({{SK_LOADER_B_LINE_X, yB}, {xB, yB}}, 1500, std::min(SK_PATH_IPS, mlFast(fast(60)) / 100.0 * 68.0),
+                    SK_PATH_LOOKAHEAD))
+            return false;
+    }
     return takeMatchload();
 }
 
 // Loader -> goal, as the spot-th thing on it. The lift goes up on the way, once it's clear of the loader.
 // lift: the score height (0 = the usual one for that spot)
 // upsideDown: the matchload is an upside-down pin and cup: it leaves the pin on the goal and takes the cup away
+// This goal A matchload scores this much further to the robot's right (set per trip in the route; 0 = as tuned)
+double mlARightIn = 0;
 [[maybe_unused]] bool loaderToGoal(const GoalLine& to, int spot, double liftDeg = 0, bool upsideDown = false) {
     nextReleaseClawDelayMs = SK_ML_CLAW_OPEN_DELAY_MS;   // (when it gets there: lets go a moment after the lift starts down)
     nextReleaseUpsideDown = upsideDown;
@@ -593,35 +690,73 @@ bool takeMatchload() {
     whenNear(SK_ARC_A_START_X, SK_LOADER_Y, SK_ARC_A_START_X - SK_LIFT_UP_OUT_X, [lift] { liftTo(lift); });
     if (&to == &goalA()) {
         // No turn: straight back out, one forward arc to the right onto goal A's line, dead straight up it
+        const MlFastPaths quick;   // (matchloading: SK_ML_SPEED_SCALE x; the Gentle below caps it again for the arc onto the goal)
         if (!pathBackTo({{SK_LOADER_LINE_X, SK_LOADER_Y}, {SK_ARC_A_START_X, SK_LOADER_Y}}, 2500, SK_PATH_IPS,
                         SK_PATH_LOOKAHEAD))
             return false;
         // The arc ends on the line without stopping, and a straight drive takes over for an exact finish on the spot
         // (three points on the line: the last stretch of the arc runs dead straight along it)
         const Gentle easy(SK_GENTLE_ACCEL_V, SK_GENTLE_DECEL_V, SK_GENTLE_PATH_ACCEL);   // tall lift: no tipping
-        const Vec join = to.atY(SK_ARC_A_JOIN_Y), join2 = to.atY(SK_ARC_A_JOIN_Y + SK_ARC_A_HANDOFF_IN / 2),
-                  join3 = to.atY(SK_ARC_A_JOIN_Y + SK_ARC_A_HANDOFF_IN);
+        // (the whole line moved mlARightIn to the robot's right, for this trip: it comes in parallel, just further right)
+        GoalLine line = to;
+        {
+            const double hr = to.heading * FP_PI / 180.0;
+            line.spot = {to.spot.x + std::cos(hr) * mlARightIn, to.spot.y - std::sin(hr) * mlARightIn};
+        }
+        const Vec join = line.atY(SK_ARC_A_JOIN_Y), join2 = line.atY(SK_ARC_A_JOIN_Y + SK_ARC_A_HANDOFF_IN / 2),
+                  join3 = line.atY(SK_ARC_A_JOIN_Y + SK_ARC_A_HANDOFF_IN);
         if (!pathTo({{SK_ARC_A_1_X, SK_ARC_A_1_Y}, join, join2, join3}, 3000, SK_PATH_IPS, SK_ARC_A_LOOKAHEAD, true))
             return false;
         // Up the line, SK_ML_A_TURN_RIGHT_DEG to the right of its heading, SK_ML_A_ALIGNER_IN past the score spot (onto the
         // aligner): fast until SK_ML_SLOW_LAST_IN before the end without stopping, then the last bit slowly
-        const double h = to.heading + SK_ML_A_TURN_RIGHT_DEG +
-                         centerRightDeg(std::hypot(to.spot.x - x_pos, to.spot.y - y_pos)),   // (+ SK_CENTER_RIGHT_IN)
+        const double h = line.heading + SK_ML_A_TURN_RIGHT_DEG +
+                         centerRightDeg(std::hypot(line.spot.x - x_pos, line.spot.y - y_pos)),   // (+ SK_CENTER_RIGHT_IN)
                      r = h * FP_PI / 180.0;
-        const Vec stop = to.back(SK_ARC_A_STOP_SHORT - SK_ML_A_ALIGNER_IN);
+        const Vec stop = line.back(SK_ARC_A_STOP_SHORT - SK_ML_A_ALIGNER_IN);
         const Vec slowFrom{stop.x - std::sin(r) * SK_ML_SLOW_LAST_IN, stop.y - std::cos(r) * SK_ML_SLOW_LAST_IN};
-        if (!driveAlong(h, slowFrom.x, slowFrom.y, 1500, fast(SK_GENTLE_SCORE_SPEED), true)) return false;
-        if (!driveAlong(h, stop.x, stop.y, 1500, SK_ML_SLOW_SPEED)) return false;   // ...slowly onto the goal
+        if (!driveAlong(h, slowFrom.x, slowFrom.y, 1500, std::min(100.0, fast(SK_GENTLE_SCORE_SPEED) * SK_SCORE_SPEED_SCALE),
+                        true))
+            return false;
+        if (!driveAlong(h, stop.x, stop.y, 1500, SK_ML_SLOW_SPEED * SK_SCORE_SPEED_SCALE)) return false;   // ...slowly on
         return release();
     }
     // Goal B: back out to its turn spot (a path: over ~5" a straight back-up doesn't correct sideways, and the robot then
     // turned with a corner 0.3" off the bottom wall), one turn, straight up the line onto it
     const Vec turn = to.atY(SK_TURN_SPOT_Y);
-    if (!pathBackTo({turn}, 1500, SK_PATH_IPS, 6.0)) return false;
-    return scoreAt(to.spot.x, to.spot.y, lift, 0, 0, true, to.heading + SK_MATCHLOAD_TURN_RIGHT_DEG);
+    {
+        const MlFastPaths quick;   // (matchloading: SK_ML_SPEED_SCALE x)
+        if (!pathBackTo({turn}, 1500, SK_PATH_IPS, 6.0)) return false;
+    }
+    // (the upside-down pin and cup stops SK_UD_SHORT_IN short of the score spot: not all the way onto the goal)
+    // (and SK_UD_LEFT_IN to the robot's left: it drives in holding a heading, so that's that heading turned left by just
+    // enough to land there)
+    // (the pin-only one goes SK_PIN_DROP_DEEPER_IN further onto the goal before it drops the pin)
+    const Vec target = upsideDown         ? to.back(SK_UD_SHORT_IN)
+                       : pinDropMatchload ? to.back(-SK_PIN_DROP_DEEPER_IN)
+                                          : to.spot;
+    const double toTarget = std::hypot(target.x - x_pos, target.y - y_pos);
+    const double udLeftDeg = upsideDown ? std::atan2(SK_UD_LEFT_IN, toTarget) * 180.0 / FP_PI : 0;
+    // (the pin-only one: SK_PIN_ONLY_LEFT_IN to the robot's left, the same way)
+    const double pinLeftDeg = pinDropMatchload ? std::atan2(SK_PIN_ONLY_LEFT_IN, toTarget) * 180.0 / FP_PI : 0;
+    // (the pins and cups: SK_GOAL_B_PC_RIGHT_IN to the robot's right, the same way: the heading turned right by enough)
+    const double pcRightDeg =
+        (!upsideDown && !pinDropMatchload)
+            ? std::atan2(SK_GOAL_B_PC_RIGHT_IN - (spot >= 4 ? SK_GOAL_B_LAST2_LEFT_IN : 0), toTarget) * 180.0 / FP_PI
+            : 0;
+    return scoreAt(target.x, target.y, lift, 0, 0, true,
+                   to.heading + SK_MATCHLOAD_TURN_RIGHT_DEG - udLeftDeg - pinLeftDeg + pcRightDeg);
 }
 
 // One matchload: from goal `from` to the loader and onto goal `to` as its spot-th thing
+// Out of time for the matchloads (2026-12-12): on goal B, before each half of a trip (goal -> loader, loader -> goal), if
+// it would end with less than SK_END_RESERVE_MS of the minute left, the matchloads stop there and it goes straight to
+// toggle 2 (from goal B, or from the loader with the matchload). How long each half takes is measured on every trip
+// (the first guesses are a little slower than the simulator).
+constexpr int SK_END_RESERVE_MS = 8000;   // (2026-12-12: 5000, then 8 s to be sure of both toggle presses and the park)
+int toLoaderMs = 2500, toGoalMs = 3500;
+bool outOfTime(int nextMs) { return timeLeft() - nextMs < SK_END_RESERVE_MS; }
+bool carryingMatchload = false;   // it went to the end straight from the loader, the matchload still in the claw
+
 [[maybe_unused]] bool matchload(const GoalLine& from, const GoalLine& to, int spot, double liftDeg = 0, bool upsideDown = false,
                                 double loaderOutIn = 0) {
     if (!goalToLoader(from, loaderOutIn)) return false;
@@ -633,7 +768,7 @@ bool takeMatchload() {
 // =====================================================================
 void runSkills() {
     setRouteFrame(false, false);   // written in field coordinates
-    coreStart("skills", SK_AUTON_MS);
+    coreStart(MATCH_PROGRAM ? "match" : "skills", SK_AUTON_MS);
     clawKeepRunning(true);         // once it closes on a pin the claw stays at full speed until it lets go
 #ifdef RW_SIM_PROS
     rwsim::autonStart(SK_START_X, SK_START_Y, SK_START_HEADING, 60);   // simulator only: the skills spot, 60 s
@@ -682,12 +817,16 @@ void runSkills() {
     {
         // The claw opens only as it gets to goal A (open on the way, it got in the pin flipper's way)
         whenNear(SK_PRELOAD_X, SK_PRELOAD_Y, SK_PRELOAD_CLAW_OPEN_DIST, [] { clawOpen(); });
-        const GoalLine preload{{SK_PRELOAD_X, SK_PRELOAD_Y}, SK_PRELOAD_HEADING};
-        const Vec join = preload.back(SK_PRELOAD_LINE_IN), handoff = preload.back(SK_PRELOAD_HANDOFF_IN);
-        if (!pathTo({{SK_PRELOAD_1_X, SK_PRELOAD_1_Y}, join, handoff}, 2000, SK_PATH_IPS, SK_PATH_LOOKAHEAD, true)) return;
+        const GoalLine preload{{SK_PRELOAD_X + SK_PRELOAD_FWD_EXTRA_IN, SK_PRELOAD_Y}, SK_PRELOAD_HEADING};
+        if (!driveStraightTo(SK_PRELOAD_X - SK_PRELOAD_FWD_SHORT_IN + SK_PRELOAD_FWD_EXTRA_IN, y_pos))
+            return;                                           // straight forward off the wall
+        if (!turnTo(SK_PRELOAD_HEADING)) return;              // turn right, facing straight down
+        const Vec slow = preload.back(SK_PRELOAD_STOP_SHORT + SK_PRELOAD_SLOW_LAST_IN);
         const Vec stop = preload.back(SK_PRELOAD_STOP_SHORT);
-        if (!driveAlong(SK_PRELOAD_HEADING, stop.x, stop.y, 1500, 60)) return;   // slowly onto goal A, on its heading
+        if (!driveAlong(SK_PRELOAD_HEADING, slow.x, slow.y, 1500, 100, true)) return;   // down to goal A...
+        if (!driveAlong(SK_PRELOAD_HEADING, stop.x, stop.y, 1500, 60)) return;          // ...slowly onto it
     }
+    clawOff();                                 // the claw off right before the flipper puts the preload in
     flipperUp();
     if (!waitMs(SK_PRELOAD_FLIP_WAIT_MS - SK_FLIPPER_DOWN_EARLY_MS)) return;
     flipperDown();                             // the flipper reverses back down a moment before it backs off
@@ -721,7 +860,7 @@ void runSkills() {
         return;
     flipOverUntilHalfway(goalA().spot.x, goalA().spot.y);   // flipper over P2 until it's halfway to goal A
     nextReleaseLiftDown = SK_PIN_SCORE_LIFT_DOWN;   // the lift lowers onto goal A a little slower
-    nextReleaseClawDelayMs = SK_P2_CLAW_OPEN_DELAY_MS;   // and the claw lets go of P2 a moment later,
+    nextReleaseClawDelayMs = SK_P2_CLAW_OPEN_DELAY_MS + SK_MATCH_P2_DOWN_MORE_MS;   // and the claw lets go of P2 a moment later,
     Vec p2Line = goalA().crossing({x_pos, y_pos}, getInertialHeading());
     {   // SK_P2_EXTRA_FORWARD_IN further on, the same way
         const double r = getInertialHeading() * FP_PI / 180.0;
@@ -739,23 +878,56 @@ void runSkills() {
         const double r = toSpot * FP_PI / 180.0;
         const double d = std::hypot(spot.x - at.x, spot.y - at.y) + SK_P2_ALIGNER_IN;
         const Vec in{at.x + std::sin(r) * d, at.y + std::cos(r) * d};
-        if (!scoreAt(in.x, in.y, p2ScoreLift(), 0, 0, true, toSpot)) return;   // goal A, 3rd
+        nextScoreSlowScale = SK_MATCH_P2_SLOW_SCALE;   // (match program: slower onto goal A with P2)
+        if (!scoreAt(in.x, in.y, p2ScoreLift() + SK_MATCH_P2_HIGHER_DEG, 0, 0, true, toSpot)) return;   // goal A, 3rd
     }
     note("P2 scored");
+    if (MATCH_PROGRAM) {   // the 15 s auton ends here (2026-12-12): the claw is opening (release), it backs away gently
+                           // off goal A with it still opening, and once it's backed away the lift goes all the way down
+        if (!waitMs(SK_MATCH_CLAW_OPEN_WAIT_MS)) return;   // (the claw open on the goal before it moves)
+        duringNextDrive([] {});   // (no full-speed lift down during the back-off: that's after it)
+        {
+            const BackOff easy;
+            if (!driveStraight(-SK_BACK_OFF_GOAL_IN)) return;
+        }
+        liftDown();
+        while (waitMs(20)) {}     // (and waits there for the 15 s to end)
+        return;
+    }
 
     // ---------------- 6. Matchloader -> goal A, twice (4th and 5th on goal A) ----------------
+    mlARightIn = SK_ML_A_1ST_RIGHT_IN;   // (it scored too far left)
     if (!matchload(goalA(), goalA(), 4, levelLift(4))) return;   // (a bit higher than P2)
     note("matchload 1 on goal A");
+    mlARightIn = SK_ML_A_2ND_RIGHT_IN;   // (it scored too far left)
     if (!matchload(goalA(), goalA(), 5, levelLift(5), false, SK_LOADER_2ND_OUT_IN))
         return;   // one level up; not quite as deep into the loader
+    mlARightIn = 0;
     note("matchload 2 on goal A");
 
     // ---------------- 7. Matchloader -> goal B, five times (a pin, then four pins with cups) ----------------
     // Lift heights per level on the goal: the ones tuned on goal A (levelLift)
-    if (!matchload(goalA(), goalB(), 1, levelLift(1), true)) return;   // an upside-down pin and cup: leaves just the pin
+    // (2026-12-12: a normal score of just a pin, the lift only slightly up. It used to be an upside-down pin and cup:
+    // that release is still there, matchload(..., true, ...))
+    pinDropMatchload = true;   // (the pin-only one: a little further in, a bit higher, no shift right)
+    if (!matchload(goalA(), goalB(), 1, goalBPinOnlyLift() + SK_PIN_DROP_HIGHER_DEG, false, SK_UD_LOADER_OUT_IN)) return;   // just a pin, dropped
     note("matchload 1 on goal B");
     for (int spot = 2; spot <= 5; spot++) {
-        if (!matchload(goalB(), goalB(), spot, levelLift(spot))) return;
+        if (outOfTime(toLoaderMs)) {   // (on goal B)
+            note("out of time: to toggle 2 from goal B");
+            break;
+        }
+        int t0 = elapsed();
+        if (!goalToLoader(goalB())) return;
+        toLoaderMs = elapsed() - t0;
+        if (outOfTime(toGoalMs)) {     // (in the loader, with the matchload)
+            note("out of time: to toggle 2 from the loader");
+            carryingMatchload = true;
+            break;
+        }
+        t0 = elapsed();
+        if (!loaderToGoal(goalB(), spot, levelLift(spot))) return;
+        toGoalMs = elapsed() - t0;
         note("matchload on goal B");
     }
 
@@ -765,19 +937,46 @@ void runSkills() {
     {
         const BackOff easy;                                  // one motion off goal B, starting gently
         if (!moveBackTo(offB.x, offB.y)) return;            // straight back off goal B (far enough to arc round it)
-    }
+    }                                                        // (or out of the loader, if it ran out of time there)
     if (!pathTo({{SK_OVER_B_1_X, SK_OVER_B_1_Y}, {SK_OVER_B_2_X, SK_OVER_B_2_Y}, {SK_OVER_B_END_X, SK_OVER_B_END_Y}}, 3000,
                 SK_PATH_IPS)) return;                       // over the top of goal B
-    if (!pathBackTo({{SK_OVER_B_END_X - 5.0, SK_OVER_B_END_Y - 2.0}, {SK_TOGGLE2_X, -45.0}, {SK_TOGGLE2_X, -53.0},
-                    {SK_TOGGLE2_X, SK_TOGGLE2_Y}}, 2500, SK_PATH_IPS, SK_PATH_LOOKAHEAD)) return;   // backwards, swinging
-                                                             // round onto the x = 0 line, down it into the toggle
-    for (int i = 0; i < SK_TOGGLE2_TIMES; i++) {             // forward 3" and back into it, twice
-        if (!driveStraight(SK_TOGGLE2_WIGGLE_IN, 500, SK_TOGGLE_DRIVE_SPEED)) return;
-        if (!driveStraight(-(SK_TOGGLE2_WIGGLE_IN + SK_TOGGLE_BACK_EXTRA_IN), SK_TOGGLE_BACK_MS, SK_TOGGLE_DRIVE_SPEED)) return;
+    liftTo(SK_TOGGLE2_LIFT_DEG);                             // lift up an inch right before the toggle (stays up)
+    if (!pathBackTo({{SK_OVER_B_END_X - 5.0, SK_OVER_B_END_Y - 2.0}, {SK_TOGGLE2_X, -45.0}, {SK_TOGGLE2_X, -53.0}}, 2500,
+                    SK_TOGGLE2_PATH_IPS, SK_PATH_LOOKAHEAD, true)) return;   // backwards, swinging round onto the x = 0
+                                                                              // line, still moving...
+    // ...then straight back into the toggle at full speed (1st press; 2026-12-12: the path used to run into it and slowed
+    // down for its end, so the press didn't register)
+    // (holding straight up, 0: the path hands over still turned a little)
+    if (!driveAlong(0, SK_TOGGLE2_X, SK_TOGGLE2_Y - SK_TOGGLE_BACK_EXTRA_IN, SK_TOGGLE2_BACK_MS, SK_TOGGLE2_SPEED)) return;
+    onBottomWall();
+    for (int i = 0; i < SK_TOGGLE2_TIMES; i++) {             // forward 3" and back into it (2nd press: the path in is the 1st)
+        if (!driveStraight(SK_TOGGLE2_WIGGLE_IN, 500, SK_TOGGLE2_SPEED)) return;
+        if (!driveStraight(-(SK_TOGGLE2_WIGGLE_IN + SK_TOGGLE_BACK_EXTRA_IN), SK_TOGGLE2_BACK_MS, SK_TOGGLE2_SPEED))
+            return;   // (all the way back into it: the same long time limit as the 1st press)
         onBottomWall();
     }
     note("toggle 2");
-    if (!moveTo(SK_TOGGLE2_X, SK_MIDDLE_Y, 2000)) return;   // straight forward into the middle
+    if (carryingMatchload) {
+        // The matchload it's still holding: onto the middle goal, the lift only as high as it needs, slowly onto it, let go
+        // Full speed up the x = 0 line (lift going up on the way) to SK_MIDDLE_FAST_TO_IN short of the spot, without
+        // stopping, then the usual score: the last stretch slowly onto the goal (not gentle: the lift is low)
+        // (it's an upside-down one: the lift SK_MIDDLE_UD_HIGHER_DEG higher, then down onto the goal like a matchload,
+        // the claw letting go SK_ML_CLAW_OPEN_DELAY_MS after the lift starts down)
+        const double middleLift = levelLift(1) + SK_MIDDLE_UD_HIGHER_DEG;
+        liftTo(middleLift);
+        nextReleaseClawDelayMs = SK_ML_CLAW_OPEN_DELAY_MS;
+        // (on the line SK_CENTER_RIGHT_IN right of x = 0, where every score aims, so it arrives straight)
+        if (!moveTo(SK_TOGGLE2_X + SK_CENTER_RIGHT_IN, -SK_MIDDLE_SCORE_BACK_IN - SK_MIDDLE_FAST_TO_IN, 1500, 100, true))
+            return;
+        if (!scoreAt(SK_TOGGLE2_X, -SK_MIDDLE_SCORE_BACK_IN, middleLift)) return;
+        if (!waitMs(SK_CLAW_KEEP_OPEN_MS)) return;   // (the claw opening before the end)
+        note("matchload on the middle goal");
+        return;
+    }
+    // Straight forward toward the middle at full speed, no braking: SK_MIDDLE_COAST_IN short of the middle spot the drive
+    // lets go and it coasts the rest of the way in (no time spent slowing down to a stop)
+    if (!moveTo(SK_TOGGLE2_X, SK_MIDDLE_Y - SK_MIDDLE_COAST_IN, 2000, 100, true)) return;
+    stopChassis(pros::MotorBrake::coast);
     note("in the middle");
 }
 
