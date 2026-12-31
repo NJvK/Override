@@ -10,11 +10,17 @@
 // Simulator: sh sim/run-sim.sh (no name) runs whatever is uncommented here.
 void runAutonomous() {
   // ---- Match autons ----
-  skillsAuton();          // Skills: 60s, starts on the left wall
-  // fourPinRedBottom();  // 4P Red Bottom: 15s
-  // fourPinBlueTop();    // 4P Blue Top: 15s
-  // fourPinRedLeft();    // 4P Red Left: 15s
-  // fourPinBlueRight();  // 4P Blue Right: 15s
+  // The "Match" upload (MATCH_PROGRAM = true, include/skills.hpp) runs the 4-pin route, the "Skills" upload the minute
+  if (MATCH_PROGRAM) {
+    // Leave ONE uncommented. The two blue ones use the same corner pin and diagonal pin, so only one robot per
+    // alliance can run them.
+    fourPinBlueRight();      // 4P Blue, goal on the RIGHT: blue goal (47.09, 23.55), right wall toggle. 15s
+    // fourPinBlueTop();     // 4P Blue, goal on the LEFT: blue goal (23.55, 47.09), top wall toggle. 15s (mirror)
+    // fourPinRedLeft();     // 4P Red Left: 15s
+    // fourPinRedBottom();   // 4P Red Bottom: 15s
+  } else {
+    skillsAuton();           // Skills: 60s, starts on the left wall
+  }
 
   // ---- Tuning tools (run until autonomous ends; what each does: the top of src/tuning.cpp) ----
   // tuneAuto();          // Auto Tune: odom offsets + turn / drive / steering PID by itself (3 ft clear, ~4 min)
